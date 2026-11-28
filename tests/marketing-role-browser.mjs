@@ -335,6 +335,7 @@ try {
   const MID = 'مصنع المنطقتين', COAST = 'مصنع الساحل', NORTH = 'مصنع جدة الشمالي';
   await customer('c6', MID, 'repc'); await customer('c7', COAST, 'rep'); await customer('c8', NORTH, 'repjc', {}, 'جدة');
   const regionChoices = dialog => dialog.locator('.customer-region-field label.customer-choice');
+  const cityField = dialog => dialog.locator('label.voice-field').filter({has: page.locator('span', {hasText: /^\s*المدينة\s*$/})}).locator('input');
   const chooseRegion = (dialog, name) => regionChoices(dialog).filter({hasText: new RegExp('^\\s*' + name + '\\s*$')}).click();
   page = await open('mktc', {scope: 'central,eastern'});
   sheet = await openSheet(page, MID);
@@ -342,7 +343,7 @@ try {
   check([await dialog.locator('[data-customer-edit-note]').count(), await dialog.locator('.customer-region-field').evaluate(node => node.disabled), (await regionChoices(dialog).allInnerTexts()).map(text => text.trim())], [0, false, ['الشرقية', 'الوسطى']], 'their branch\'s customer: no approval note, their two regions offered');
   check(await dialog.locator('button[type=submit]').innerText().then(text => text.includes('إرسال التعديل للموافقة')), false, 'the button saves, it sends no request');
   await chooseRegion(dialog, 'الوسطى');
-  await dialog.getByRole('textbox', {name: 'المدينة', exact: true}).fill('الرياض');
+  await cityField(dialog).fill('الرياض');
   await allInside(regionChoices(dialog), 'the region choices, 360');
   await noSideways(page, 'the form with the region, 360');
   await shot(page, 'marketing-region-form-ar-360');
@@ -352,18 +353,20 @@ try {
   check([regionReply.status(), (await regionReply.json()).pendingApproval], [200, undefined], 'saved directly');
   await dialog.waitFor({state: 'detached'});
   check([(await stored('c6')).region, (await stored('c6')).city, (await stored('c6')).assignedTo], ['الوسطى', 'الرياض', 'repc'], 'the new region and city stored at once; the representative stays');
+  await closeAll(page);
   // A region the customer's representative does not cover (rep: the eastern region only): the server's refusal in the form.
   sheet = await openSheet(page, COAST);
   dialog = await openForm(page, sheet);
   await chooseRegion(dialog, 'الوسطى');
-  await dialog.getByRole('textbox', {name: 'المدينة', exact: true}).fill('الرياض');
+  await cityField(dialog).fill('الرياض');
   regionSave = page.waitForResponse(response => new URL(response.url()).pathname === '/api/crm' && response.request().method() === 'POST');
   await dialog.locator('button[type=submit]').click();
   check((await regionSave).status(), 400, 'refused by the server');
   await dialog.locator('.form-error').waitFor();
   check([await dialog.locator('.form-error').innerText(), (await stored('c7')).region], ['منطقة العميل لا تطابق صلاحية المندوب المسؤول', 'الشرقية'], 'the reason shown in the form; the customer unchanged');
   await shot(page, 'marketing-region-refused-ar-360');
-  await closeAll(page);
+  await page.context().close();
+  page = await open('mktc', {scope: 'central,eastern'});
   // Another branch's customer (Jeddah's, in their regions): still a request.
   sheet = await openSheet(page, NORTH);
   dialog = await openForm(page, sheet);
