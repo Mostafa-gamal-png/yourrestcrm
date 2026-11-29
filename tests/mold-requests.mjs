@@ -202,6 +202,14 @@ const salesman = {crmMemberId: 'mem-1', name: 'أنور عبد الحكيم', em
   eq(moldApprovalBody({id: 'r', action: 'withdraw', by: {name: 'm', email: 'bad'}}).by, {name: 'm'}, 'a bad email is left out');
   eq(moldApprovalBody({orderNo: 101, action: 'approve', by: {name: 'm'}}), {orderNo: 101, action: 'approve', by: {name: 'm'}}, 'a request registered in production: by its orderNo');
   for (const input of [{action: 'approve', by: {name: 'm'}}, {id: 'r', orderNo: 1, action: 'approve', by: {name: 'm'}}, {orderNo: 0, action: 'approve', by: {name: 'm'}}]) { assert.throws(() => moldApprovalBody(input), /crmRequestId|orderNo/); checks++; }
+  // The sales manager's optional note (2026-11-29, the products application's #80): with approve only, its ends trimmed, never empty,
+  // up to 500 characters (counted as characters, not UTF-16 units).
+  eq(moldApprovalBody({id: 'r', action: 'approve', by: {name: 'm'}, note: '  شحن قبل الخميس\nمع الملصقات  '}).note, 'شحن قبل الخميس\nمع الملصقات', 'the note with its ends trimmed, its lines kept');
+  eq([moldApprovalBody({id: 'r', action: 'withdraw', by: {name: 'm'}, note: 'لا'}), moldApprovalBody({id: 'r', action: 'approve', by: {name: 'm'}, note: '   '}), moldApprovalBody({id: 'r', action: 'approve', by: {name: 'm'}, note: null}), moldApprovalBody({id: 'r', action: 'approve', by: {name: 'm'}, note: 5})].map(body => 'note' in body), [false, false, false, false], 'never with a withdrawal, empty, null or not a text');
+  eq([...moldApprovalBody({id: 'r', action: 'approve', by: {name: 'm'}, note: ' ' + 'ن'.repeat(500) + ' '}).note].length, 500, '500 characters: taken');
+  eq([...moldApprovalBody({id: 'r', action: 'approve', by: {name: 'm'}, note: '😀'.repeat(500)}).note].length, 500, '500 characters outside the basic plane: taken (characters, not units)');
+  assert.throws(() => moldApprovalBody({id: 'r', action: 'approve', by: {name: 'm'}, note: 'ن'.repeat(501)}), /note/); checks++;
+  eq(moldApprovalBody({orderNo: 7, action: 'approve', by: {name: 'm'}, termsAccepted: true, note: 'ok'}), {orderNo: 7, action: 'approve', by: {name: 'm'}, termsAccepted: true, note: 'ok'}, 'beside the terms, by an order number too');
   // Why production refused (409 request_locked), from the request it returned: cancelled there, historical, or the step moved on.
   eq([moldApprovalRefusal(moldStatusObject({...raw, status: 'cancelled'}), false), moldApprovalRefusal(moldStatusObject({...raw, status: 'cancelled'}), true)], ['الطلب ملغى في تطبيق الإنتاج.', 'الطلب ملغى في تطبيق الإنتاج.'], 'cancelled or deleted in production: said so, approving or withdrawing');
   eq(moldApprovalRefusal(moldStatusObject({...raw, status: 'received', editable: true, approvals: {required: false, sales: null, production: null, admin: null}}), true), 'طلب قديم من الشيت ومعتمد أصلًا؛ لا يحتاج اعتمادًا.', 'a historical request needs no approval');
@@ -789,6 +797,22 @@ try {
   eq((await approve('approve')).json.request.revision, answer.json.request.revision, 'approving again changes nothing');
   eq((await approve('withdraw')).json.request.waitingStep, 'sales', 'withdrawn: back to the sales manager');
   eq((await approve('withdraw')).kind, 'ok', 'withdrawing again is safe');
+  // The products application's #80 (approvalNote): the note kept with the first approval only and never answered; a bad one refused,
+  // with withdraw too; the application before it ignores it as any key it does not know.
+  mock.setApprovalNote(true);
+  for (const [note, label] of [[5, 'not a text'], ['ن'.repeat(501), 'over 500 characters']]) {
+    answer = await call('approval', {...moldApprovalBody({id: 'mr-1', action: 'withdraw', by: {name: 'm'}}), note});
+    eq([answer.kind, answer.fields], ['rejected', ['note']], label + ': 400 [note], with withdraw too');
+  }
+  answer = await call('approval', moldApprovalBody({id: 'mr-1', action: 'approve', by: {name: 'm'}, note: ' أولى '}));
+  eq([answer.kind, mock.row('mr-1').approvals.sales.note, JSON.stringify(answer.json).includes('أولى')], ['ok', 'أولى', false], 'kept with the approval, never answered');
+  answer = await call('approval', moldApprovalBody({id: 'mr-1', action: 'approve', by: {name: 'm'}, note: 'ثانية'}));
+  eq([answer.kind, mock.row('mr-1').approvals.sales.note], ['ok', 'أولى'], 'approved already: 200, the first note stays');
+  await approve('withdraw');
+  mock.setApprovalNote(false);
+  answer = await call('approval', {...moldApprovalBody({id: 'mr-1', action: 'approve', by: {name: 'm'}}), note: 5});
+  eq([answer.kind, 'note' in mock.row('mr-1').approvals.sales], ['ok', false], 'the application before it: ignored');
+  await approve('withdraw');
   await approve('approve');
   const held = mock.row('mr-1').revision;
   answer = await call('requests', body);

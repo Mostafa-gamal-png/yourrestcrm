@@ -178,6 +178,7 @@
    acknowledgement before «اعتماد». */
 .mold-payment-terms-choice .mold-choice>div{display:grid;gap:6px}.mold-payment-terms-choice .mold-choice label{white-space:normal;line-height:1.5}
 .mold-terms-accept{display:flex;align-items:flex-start;gap:8px;flex-basis:100%;min-height:44px;font-size:14px;line-height:1.6;cursor:pointer}
+.mold-approval-note{flex-basis:100%;min-width:0}
 .mold-terms-accept input{width:20px;height:20px;margin-top:2px;flex-shrink:0;accent-color:var(--primary)}
 /* Finance's return (2026-11-10): the note on the sheet, the dialog and the manager's list; the card's line; the list's filter. */
 .mold-returned{display:flex;align-items:flex-start;gap:8px;margin:0;padding:10px 12px;border:1px solid #d98a6a;border-radius:12px;background:#fbeee6;color:#7a2c1f;min-width:0}

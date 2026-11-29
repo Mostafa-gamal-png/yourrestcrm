@@ -65,7 +65,8 @@
 // returned.correctedAt, the approvals still cleared, 200 {created: false, linked: false, corrected: true}, the corrected data the one
 // a retry is compared with: the same correction again 200 corrected false, nothing changed); `corrected` in every answer of requests;
 // times as ISO with +03:00; returned.name (finance's account); and the files' limits of 20 design, 10 quotation and 10 PO files (the
-// products team's reply of 2026-11-10, schema 17). Test controls: setNov10, financeReturn. Schema 19 (yourrest-products#52, the signed flag)
+// products team's reply of 2026-11-10, schema 17). Test controls: setNov10, financeReturn, setApprovalNote (#80, 2026-11-29: the
+// approval's optional `note`, approvalNote: true). Schema 19 (yourrest-products#52, the signed flag)
 // behind signedFlag (setSignedFlag): "signed" on every file object and a non-boolean refused (400 fields ['signed']); off, the key is ignored.
 // Also (2026-11-11, toward the real one): a name with a mark of direction is refused, a design-files body is 25 MiB + 8 KiB at most, and
 // answerNextFile answers one call for one crmFileId.
@@ -246,12 +247,12 @@ const same = (row, p) => COLUMNS.every(column => { const a = row[column] ?? null
  * @param {{secret?: string, now?: () => number, quotePo?: boolean, requestRefs?: boolean}} options quotePo: start as the application after its
  *  update of 2026-11-03; requestRefs: start as the application of the new numbering (the second message of 2026-11-05)
  */
-export async function startProductsMock({secret = 'mock-shared-secret-for-tests-0123456789abcdef', now = () => Date.now(), quotePo = false, requestRefs = false, freeCustomers = false, nov10 = false, signedFlag = false, salesmen = false, orders = false} = {}) {
+export async function startProductsMock({secret = 'mock-shared-secret-for-tests-0123456789abcdef', now = () => Date.now(), quotePo = false, requestRefs = false, freeCustomers = false, nov10 = false, signedFlag = false, salesmen = false, orders = false, approvalNote = false} = {}) {
   const work = mkdtempSync(path.join(os.tmpdir(), 'yr-products-mock-'));
   const key = path.join(work, 'key.pem'), cert = path.join(work, 'cert.pem');
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], {stdio: 'ignore'});
   // deletedFileIds: every crmFileId whose file was deleted (design-file-delete, or removeFile), never taken again (crm_file_id_used).
-  const state = {secret, down: false, notConfigured: false, delayMs: 0, rows: new Map(), byOrder: new Map(), nextOrder: 92, calls: [], badSignatures: 0, customers: new Map(), nextFile: 501, answers: new Map(), deletedFileIds: new Set(), fileAnswers: [], signedFlag, lose: new Map(), quotePo, refs: requestRefs, byRef: new Map(), freeCustomers, nov10, salesmenRoute: salesmen, salesmen: new Map(), ordersRoute: orders, ordersPageSize: 500, ordersToken: randomUUID().replace(/-/g, ''), rawOrders: []};
+  const state = {secret, down: false, notConfigured: false, delayMs: 0, rows: new Map(), byOrder: new Map(), nextOrder: 92, calls: [], badSignatures: 0, customers: new Map(), nextFile: 501, answers: new Map(), deletedFileIds: new Set(), fileAnswers: [], signedFlag, lose: new Map(), quotePo, refs: requestRefs, byRef: new Map(), freeCustomers, nov10, salesmenRoute: salesmen, salesmen: new Map(), ordersRoute: orders, ordersPageSize: 500, ordersToken: randomUUID().replace(/-/g, ''), rawOrders: [], approvalNote};
   // This application's own reading of a request and of a file: before or after its update of 2026-11-03 (state.quotePo), and before or
   // after its new numbering (state.refs).
   const statusObject = row => statusObjectOf(row, state.quotePo, state.refs, state.freeCustomers, state.nov10), designEntry = file => designEntryOf(file, state.quotePo);
@@ -349,6 +350,11 @@ export async function startProductsMock({secret = 'mock-shared-secret-for-tests-
     if (email !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) bad.push('by.email');
     // termsAccepted (the update of 2026-11-10): a boolean when given; the application of today ignores it.
     if (state.nov10 && body.termsAccepted !== undefined && typeof body.termsAccepted !== 'boolean') bad.push('termsAccepted');
+    // note (the products application's #80, 2026-11-29; approvalNote: true): the sales manager's optional note, a text of up to 500
+    // characters once its ends are trimmed; absent, null or empty is none; checked with withdraw too, where it is ignored. The
+    // application before it ignores it, as any key it does not know.
+    const note = state.approvalNote && body.note !== undefined && body.note !== null ? (typeof body.note === 'string' ? body.note.trim() : null) : '';
+    if (note === null || [...(note || '')].length > 500) bad.push('note');
     if (bad.length) throw new ApiError('invalid_payload', 400, 'Some fields are missing or invalid.', [...new Set(bad)]);
     const row = id !== null ? state.rows.get(id) : ref !== null ? state.byRef.get(ref) : state.byOrder.get(orderNo);
     if (!row) throw new ApiError('not_found', 404, id !== null ? 'No request has this crmRequestId.' : ref !== null ? 'No request has this requestRef.' : 'No request has this orderNo.');
@@ -357,7 +363,7 @@ export async function startProductsMock({secret = 'mock-shared-secret-for-tests-
     if (row.approvals.legacy) throw locked('This request predates the approval chain and needs no approval.');
     if (action === 'approve') {
       if (row.approvals.sales) return {status: 200, body: {request: statusObject(row)}};
-      row.approvals.sales = {by: email !== '' ? email + ' (' + name + ')' : name, at: riyadh(), via: 'crm', ...(state.nov10 && body.termsAccepted === true ? {termsAccepted: true} : {})};
+      row.approvals.sales = {by: email !== '' ? email + ' (' + name + ')' : name, at: riyadh(), via: 'crm', ...(state.nov10 && body.termsAccepted === true ? {termsAccepted: true} : {}), ...(note ? {note} : {})};
       // The next sales approval clears finance's return (kept in the history only).
       if (state.nov10 && row.returned) { (row.returnHistory ||= []).push(row.returned); row.returned = null; }
     } else {
@@ -723,6 +729,8 @@ export async function startProductsMock({secret = 'mock-shared-secret-for-tests-
     setSalesmen(on = true) { state.salesmenRoute = !!on; },
     /** The application of today (false) or after its update of 2026-11-10 (true), at once. */
     setNov10(on = true) { state.nov10 = !!on; },
+    /** The products application's #80 (2026-11-29): the approval's optional `note`, kept with the first approval, never answered. */
+    setApprovalNote(on = true) { state.approvalNote = !!on; },
     /** Schema 19 (the signed flag) on: files from then on carry "signed"; the files held already get false (their own update marks its
      *  old copies, which the CRM need not do). */
     setSignedFlag(on = true) { state.signedFlag = !!on; if (on) for (const row of allRows()) for (const file of row.designFiles || []) if (typeof file.signed !== 'boolean') file.signed = false; },

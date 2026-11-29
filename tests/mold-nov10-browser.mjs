@@ -4,7 +4,8 @@
 //   choices only then and is required («اختر طريقة الدفع المتفق عليها»); the customer signs the terms with the rest (the signing step
 //   says them); the card says «الدفع: آجل · <the terms>»; production receives paymentTerms;
 // - the sales manager, on a phone in Arabic: the request in «طلبات بانتظار اعتمادي» with its terms, «اعتماد» waits for the box
-//   «تمت الموافقة على التصنيع بشروط الدفع المذكورة وقت الإستلام», and the approval goes with termsAccepted;
+//   «تمت الموافقة على التصنيع بشروط الدفع المذكورة وقت الإستلام», and the approval goes with termsAccepted; the optional note typed
+//   in «ملاحظة مع الاعتماد (اختيارية)» goes with it, its ends trimmed (2026-11-29), and none when nothing is typed;
 // - finance sends it back: the representative's card says «أعادتها المالية: <السبب>», the list offers the filter «أعادتها المالية»,
 //   the sheet says «أعادته المالية (<name>): <reason> · <time>» and offers «تعديل وإعادة الإرسال»; the dialog says why, the change is
 //   signed again, saved and sent as a correction; the sheet says «أُرسل التعديل إلى الإنتاج»; the sales manager's list says why too, in
@@ -39,7 +40,7 @@ async function makePdf(label) {
   return Buffer.from(await doc.save());
 }
 
-const mock = await startProductsMock({freeCustomers: true, nov10: true});
+const mock = await startProductsMock({freeCustomers: true, nov10: true, approvalNote: true});
 const app = await bootBuiltApp({members}, {tls: true, env: {YR_PRODUCTS_API_URL: mock.url, YR_PRODUCTS_SECRET: mock.state.secret, NODE_EXTRA_CA_CERTS: mock.ca}});
 // Since 2026-11-21 every new request is typed only (crmNumber null): production takes such a customer (its schema 20, and the live CRM
 // learned it from production's answers), so the CRM knows it from the start, as the live site does.
@@ -151,6 +152,10 @@ try {
   ok((await pendingCard.locator('.mold-payment').innerText()).includes('آجل · دفعة مقدمة واستكمال باقي المبلغ بعد الترحيل'), 'the list says the terms');
   const approve = pendingCard.getByRole('button', {name: 'اعتماد', exact: true}), box = pendingCard.locator('.mold-terms-accept input');
   check([await pendingCard.locator('.mold-terms-accept').innerText(), await approve.isDisabled()], ['تمت الموافقة على التصنيع بشروط الدفع المذكورة وقت الإستلام', true], 'the box, and «اعتماد» waits for it');
+  // The sales manager's optional note with the approval (2026-11-29): beside the box, up to 500 characters, sent with the approval.
+  const noteField = pendingCard.getByRole('textbox', {name: /ملاحظة مع الاعتماد \(اختيارية\)/});
+  check([await noteField.count(), await noteField.getAttribute('maxlength')], [1, '500'], 'the note field, up to 500 characters');
+  await noteField.fill('  يُسلَّم قبل الخميس مع الملصقات  ');
   await noOverflow(sm, 'the waiting list at 360 px');
   await pendingCard.locator('.mold-payment').scrollIntoViewIfNeeded();
   await shot(sm, '04a-manager-pending-terms-360-ar');
@@ -161,6 +166,7 @@ try {
   await approve.click();
   await sm.locator('.mold-pending[data-done]', {hasText: DESCRIPTION}).waitFor();
   check([mock.row(requestId).approvals.sales.termsAccepted, JSON.parse(mock.state.calls.filter(call => call.route === 'approval').at(-1).body).termsAccepted], [true, true], 'approved with termsAccepted');
+  check([JSON.parse(mock.state.calls.filter(call => call.route === 'approval').at(-1).body).note, mock.row(requestId).approvals.sales.note], ['يُسلَّم قبل الخميس مع الملصقات', 'يُسلَّم قبل الخميس مع الملصقات'], 'and its note, the ends trimmed');
   await shot(sm, '05-manager-approved-360-ar');
 
   // ---- 3. Finance sends it back
@@ -231,10 +237,13 @@ try {
   ok(englishText.includes('Finance returned it (finance@yourrest.org):') && englishText.includes('Manufacturing is approved on the payment terms stated at receipt') && englishText.includes('An advance payment, the rest after shipping'), 'in English: the return, the box and the terms');
   await englishCard.locator('.mold-returned').evaluate(element => element.scrollIntoView({block: 'center'}));
   await shot(english, '11-manager-pending-returned-desktop-en');
+  check(await englishCard.getByRole('textbox', {name: /Note with the approval \(optional\)/}).count(), 1, 'the note field in English');
   await englishCard.locator('.mold-terms-accept input').check();
+  const approvalsBefore = mock.state.calls.filter(call => call.route === 'approval').length;
   await englishCard.getByRole('button', {name: 'Approve', exact: true}).click();
   await english.locator('.mold-pending[data-done]', {hasText: DESCRIPTION}).waitFor();
   check([mock.row(requestId).returned, mock.row(requestId).approvals.sales.termsAccepted], [null, true], 'approved again: returned cleared at production');
+  check([mock.state.calls.filter(call => call.route === 'approval').length - approvalsBefore, 'note' in JSON.parse(mock.state.calls.filter(call => call.route === 'approval').at(-1).body)], [1, false], 'no note typed: none sent');
   await rep.keyboard.press('Escape');
   await sheet(rep).waitFor({state: 'detached'});
   await age(requestId);

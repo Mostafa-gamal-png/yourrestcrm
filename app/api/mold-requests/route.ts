@@ -107,6 +107,9 @@ const addressInput=z.unknown().optional();
 const customerInput=z.unknown().optional();
 /** The request's city (2026-11-14), one of the sheet's, checked by askedCity (its refusal by its field); a page loaded before sends none. */
 const cityInput=z.unknown().optional();
+// The sales manager's optional note with the approval (2026-11-29, the products application's #80): up to 500 characters, its ends trimmed;
+// an empty one is not sent (moldApprovalBody).
+const approvalNote=z.string().trim().max(MOLD_LIMITS.approvalNote,'الملاحظة مع الاعتماد حتى 500 حرف').optional();
 const pendingTarget={requestId,termsAccepted:z.boolean().optional(),crmRequestId:z.string().regex(MOLD_ID,'حدد الطلب').optional(),requestRef:z.string().regex(MOLD_REQUEST_REF,'مرجع الطلب غير صحيح؛ حدّث الصفحة.').optional(),orderNo:z.number().int().positive().nullable().optional(),
  // This release's page marks its approval (as its GET asks with refs=1): it names an item by number only when production gave it no
  // requestRef, so its number is checked against production's list as it is now, never refused for being a number.
@@ -128,13 +131,13 @@ const schema=z.discriminatedUnion('action',[
  z.object({action:z.literal('cancel'),requestId,id,version,reason:z.string().trim().max(MOLD_LIMITS.cancelReason,'سبب الإلغاء حتى 500 حرف').default('')}).strict(),
  z.object({action:z.literal('resend'),requestId,id}).strict(),
  // termsAccepted (2026-11-10): the sales manager's «تمت الموافقة على التصنيع بشروط الدفع المذكورة وقت الإستلام», required to approve.
- z.object({action:z.literal('approve'),requestId,id,termsAccepted:z.boolean().optional()}).strict(),
+ z.object({action:z.literal('approve'),requestId,id,termsAccepted:z.boolean().optional(),note:approvalNote}).strict(),
  z.object({action:z.literal('withdraw'),requestId,id}).strict(),
  // The sales manager's waiting list names a request as moldPendingTarget does (lib/mold-requests.ts): the CRM's own by its crmRequestId,
  // one registered in production by its requestRef (the products update of 2026-11-05, the second of the day), and only one of the
  // application before that update (no requestRef) by its order number; one of them only. A page loaded before this release names every
  // item by its order number, null for an item production has not numbered yet: refused with ORDER_PAGE_OUTDATED.
- z.object({action:z.literal('approve-order'),...pendingTarget}).strict(),
+ z.object({action:z.literal('approve-order'),...pendingTarget,note:approvalNote}).strict(),
  z.object({action:z.literal('withdraw-order'),...pendingTarget}).strict(),
 ]);
 const labels={sign:'توقيع العميل على طلب تصنيع قالب على الجهاز','signature-link':'رابط توقيع العميل على طلب تصنيع قالب',create:'طلب تصنيع قالب',update:'تعديل طلب تصنيع قالب',cancel:'إلغاء طلب تصنيع قالب',resend:'إعادة إرسال طلب تصنيع قالب',approve:'اعتماد مدير المبيعات لطلب تصنيع قالب',withdraw:'سحب اعتماد مدير المبيعات لطلب تصنيع قالب','approve-order':'اعتماد مدير المبيعات لطلب تصنيع قالب','withdraw-order':'سحب اعتماد مدير المبيعات لطلب تصنيع قالب'};
@@ -372,7 +375,8 @@ export async function POST(req:Request){let objectKey='',blockKey='',pageKey='';
   const by={name:c.me.name,email:c.me.email},action=approving?'approve':'withdraw';
   // The acknowledgement goes to production only once its update of 2026-11-10 is known (the CRM keeps it in the audit either way).
   const sendTerms=approving&&await moldNov10Known(c.db);
-  const call=await callProducts(link,'approval',moldApprovalBody(own?{id:own.id,action,by,termsAccepted:sendTerms}:ref?{requestRef:ref,action,by,termsAccepted:sendTerms}:{orderNo,action,by,termsAccepted:sendTerms}));
+  const note=approving&&input.action==='approve-order'?input.note||'':'';
+  const call=await callProducts(link,'approval',moldApprovalBody(own?{id:own.id,action,by,termsAccepted:sendTerms,note}:ref?{requestRef:ref,action,by,termsAccepted:sendTerms,note}:{orderNo,action,by,termsAccepted:sendTerms,note}));
   const status=call.kind==='ok'?moldStatusObject(call.json?.request,{manual:!own}):call.kind==='locked'?call.request:null,at=new Date().toISOString();
   if(own&&status)await storeMoldRemote(c.db,own.id,status,at);
   else await noteMoldQuotePo(c.db,[status],at);
@@ -385,7 +389,7 @@ export async function POST(req:Request){let objectKey='',blockKey='',pageKey='';
   // The audit names a request registered in production by its requestRef (mold-ref:), by its number only in the application before
   // (mold-order:, as older entries do); the number recorded is the one production answered with (none yet, before its approval).
   const named=ref||status.requestRef||null,recordId=own?.id||(named?'mold-ref:'+named:'mold-order:'+orderNo);
-  const detail={label:labels[input.action],customerName:own?.data.customer.name||listed?.customer.name||'',orderNo:status.orderNo??orderNo,...(named?{requestRef:named}:{}),source:own?'crm':'manual',waitingStep:status.waitingStep,...(approving?{termsAccepted:true,terms:MOLD_TERMS_ACCEPT}:{})};
+  const detail={label:labels[input.action],customerName:own?.data.customer.name||listed?.customer.name||'',orderNo:status.orderNo??orderNo,...(named?{requestRef:named}:{}),source:own?'crm':'manual',waitingStep:status.waitingStep,...(approving?{termsAccepted:true,terms:MOLD_TERMS_ACCEPT}:{}),...(note?{note}:{})};
   await c.db.batch([
    c.db.prepare('INSERT OR IGNORE INTO crm_audit(id,record_id,actor,action,detail,created_at) VALUES(?,?,?,?,?,?)').bind(receiptId,recordId,c.me.name,'mold-request-receipt',canonical,at),
    c.db.prepare('INSERT INTO crm_audit(id,record_id,actor,action,detail,created_at) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),recordId,c.me.name,'mold-request:'+(approving?'approve':'withdraw'),JSON.stringify(detail),at),
@@ -459,13 +463,14 @@ export async function POST(req:Request){let objectKey='',blockKey='',pageKey='';
    const refusedTerms=approving&&input.action==='approve'?termsRefusal(input.termsAccepted):null;if(refusedTerms)throw refusedTerms;
    if(approving?!allowed.approve:!allowed.withdraw)throw new CRMError(row.cancelledAt?'الطلب ملغى':row.outbox||files.some(moldApprovalWaitsFor)?'في الطلب تغيير لم يصل إلى الإنتاج بعد؛ انتظر حتى يصل':approving?'الطلب ليس بانتظار اعتماد مدير المبيعات. حدّث الصفحة.':'لا يوجد اعتماد يمكن سحبه. حدّث الصفحة.',409);
    if(!link.ok)throw new CRMError('الربط مع الإنتاج غير مفعَّل',503);
-   const call=await callProducts(link,'approval',moldApprovalBody({id:row.id,action:input.action,by:{name:c.me.name,email:c.me.email},termsAccepted:approving&&await moldNov10Known(c.db)}));
+   const note=input.action==='approve'?input.note||'':'';
+   const call=await callProducts(link,'approval',moldApprovalBody({id:row.id,action:input.action,by:{name:c.me.name,email:c.me.email},termsAccepted:approving&&await moldNov10Known(c.db),note}));
    const remote=call.kind==='ok'?moldStatusObject(call.json?.request):call.kind==='locked'?call.request:null,at=new Date().toISOString();
    if(remote)await storeMoldRemote(c.db,row.id,remote,at);
    forgetPendingApprovals();
    if(call.kind==='locked')return Response.json({ok:false,request:await answerView(row.id),error:moldApprovalRefusal(remote,approving)},{status:409});
    if(call.kind!=='ok'||!remote)throw new CRMError(call.kind==='not_found'?'الطلب غير موجود لدى الإنتاج':moldErrorText(call.code,ar=>ar)+'. حاول مرة أخرى.',call.kind==='not_found'?409:502);
-   const gate='EXISTS(SELECT 1 FROM crm_mold_requests WHERE id=?)',detail={label:labels[input.action],customerName:row.data.customer.name,orderNo:remote.orderNo,waitingStep:remote.waitingStep,...(approving?{termsAccepted:true,terms:MOLD_TERMS_ACCEPT}:{})};
+   const gate='EXISTS(SELECT 1 FROM crm_mold_requests WHERE id=?)',detail={label:labels[input.action],customerName:row.data.customer.name,orderNo:remote.orderNo,waitingStep:remote.waitingStep,...(approving?{termsAccepted:true,terms:MOLD_TERMS_ACCEPT}:{}),...(note?{note}:{})};
    await c.db.batch([
     c.db.prepare(`INSERT OR IGNORE INTO crm_audit(id,record_id,actor,action,detail,created_at) SELECT ?,?,?,?,?,? WHERE ${gate}`).bind(receiptId,row.id,c.me.name,'mold-request-receipt',canonical,at,row.id),
     c.db.prepare(`INSERT INTO crm_audit(id,record_id,actor,action,detail,created_at) SELECT ?,?,?,?,?,? WHERE ${gate}`).bind(crypto.randomUUID(),row.id,c.me.name,'mold-request:'+input.action,JSON.stringify(detail),at,row.id),

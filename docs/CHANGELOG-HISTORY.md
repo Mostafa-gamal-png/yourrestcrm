@@ -4,6 +4,15 @@ Cumulative per-release notes carried over verbatim from the previous `README.md`
 competitor-workspace and competitor-intelligence notes appeared three times) were removed; nothing else was changed.
 Arabic operating notes for individual updates live in `docs/UPDATE-*-AR.txt`; verification evidence in `docs/*VERIFICATION*.json`.
 
+## The sales manager's note with a mold request's approval (2026-11-29, no migration)
+
+- **Asked.** The owner, through the products application's session (its #80). Guide 9-أت.
+- **What changed.** «ملاحظة مع الاعتماد (اختيارية)» under the terms box, in a request's sheet and on every card of «طلبات بانتظار
+  اعتمادي», up to 500 characters. `moldApprovalBody` sends it as `note` with `approve` only, its ends trimmed, never empty; the route
+  refuses one over 500 characters and one with a withdrawal before asking production; the CRM's history keeps it with the approval.
+  Production keeps it with the first approval and never answers it; the application before #80 ignores it. The stand-in production
+  takes `approvalNote: true` for #80.
+
 ## A marketing officer changes their branch's customers' region directly (2026-11-28, no migration)
 
 - **Asked.** The owner: «عايز ادى صلاحية تغيير المنطقة للمسوق». Guide 9-أش.

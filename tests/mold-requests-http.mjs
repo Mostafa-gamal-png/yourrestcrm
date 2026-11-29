@@ -527,6 +527,26 @@ try {
   check((await post('sm', {action: 'approve', id: fourth.id})).status, 409, 'approved already: not waiting for the sales manager');
   body = await (await post('sm', {action: 'withdraw', id: fourth.id})).json();
   check([body.request.remote.waitingStep, body.request.remote.approvals.sales, body.request.can.approve], ['sales', null, true], 'withdrawn: back to the sales manager');
+  // The sales manager's optional note with the approval (2026-11-29, the products application's #80): up to 500 characters, its ends
+  // trimmed, sent with approve only and never empty; production keeps it with the approval and never answers it.
+  mock.setApprovalNote(true);
+  let noteCalls = calls('approval');
+  res = await post('sm', {action: 'approve', id: fourth.id, termsAccepted: true, note: 'ن'.repeat(501)});
+  check([res.status, (await res.json()).error, calls('approval') - noteCalls], [400, 'الملاحظة مع الاعتماد حتى 500 حرف', 0], 'a note over 500 characters: refused, production not asked');
+  check([(await post('sm', {action: 'withdraw', id: fourth.id, note: 'لا'})).status, calls('approval') - noteCalls], [400, 0], 'no note with a withdrawal');
+  res = await post('sm', {action: 'approve', id: fourth.id, termsAccepted: true, note: '  جاهز للإنتاج يوم الأحد \n مع التغليف  '});
+  body = await res.json();
+  check([res.status, JSON.parse(mock.state.calls.findLast(call => call.route === 'approval').body).note, mock.row(fourth.id).approvals.sales.note], [200, 'جاهز للإنتاج يوم الأحد \n مع التغليف', 'جاهز للإنتاج يوم الأحد \n مع التغليف'], 'the note sent with its ends trimmed, and production keeps it with the approval');
+  check(['note' in (body.request.remote.approvals.sales || {}), JSON.stringify(body).includes('جاهز للإنتاج')], [false, false], 'production never answers it, so the CRM\'s status carries none');
+  const noted = await app.db.prepare("SELECT detail FROM crm_audit WHERE record_id=? AND action='mold-request:approve' ORDER BY created_at DESC LIMIT 1").bind(fourth.id).first();
+  check(JSON.parse(noted.detail).note, 'جاهز للإنتاج يوم الأحد \n مع التغليف', 'the CRM\'s history keeps the note with the approval');
+  body = await (await post('sm', {action: 'withdraw', id: fourth.id})).json();
+  check(body.request.remote.waitingStep, 'sales', 'withdrawn again');
+  noteCalls = calls('approval');
+  check((await post('sm', {action: 'approve', id: fourth.id, termsAccepted: true, note: '   '})).status, 200, 'a note of spaces only: approved');
+  check([calls('approval') - noteCalls, 'note' in JSON.parse(mock.state.calls.findLast(call => call.route === 'approval').body)], [1, false], 'and no note sent');
+  await post('sm', {action: 'withdraw', id: fourth.id});
+  mock.setApprovalNote(false);
   await post('sm', {action: 'approve', id: fourth.id});
   res = await post('rep', {action: 'update', payment: 'cash', id: fourth.id, version: fourth.version, specs: {...specs, description: 'fourth mold', quantity: 5}});
   check([res.status, (await res.json()).error, mock.row(fourth.id).quantity, !!mock.row(fourth.id).approvals.sales], [409, PRODUCTION_ONLY, 1, true], 'an edit during the approvals is refused: production keeps its data and the sales manager\'s approval');
@@ -584,7 +604,8 @@ try {
   body = await (await post('sm', {action: 'withdraw-order', orderNo: manual.orderNo})).json();
   check([body.status.waitingStep, body.pending.items.some(item => item.orderNo === manual.orderNo)], ['sales', true], 'withdrawn: back on the list');
   // production refuses by order number: the real reason, with the request as production holds it
-  check((await post('sm', {action: 'approve-order', orderNo: manual.orderNo})).status, 200, 'approved again');
+  check((await post('sm', {action: 'approve-order', orderNo: manual.orderNo, note: ' من قائمة الاعتماد '})).status, 200, 'approved again');
+  check(JSON.parse(mock.state.calls.findLast(call => call.route === 'approval').body).note, 'من قائمة الاعتماد', 'from the waiting list: its note sent too');
   mock.removeOrder(manual.orderNo);
   res = await post('sm', {action: 'withdraw-order', orderNo: manual.orderNo});
   body = await res.json();

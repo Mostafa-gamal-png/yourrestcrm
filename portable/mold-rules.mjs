@@ -76,7 +76,7 @@ export const MOLD_RANGES = {moldWidth: [1000, 2000], gelbaSize: [500, 1200], qua
 export const MOLD_USUAL = {moldWidth: [1380, 1375], gelbaSize: [795, 800]};
 /** Text limits in characters: the stricter of the contract (§2, other texts 160) and what production accepts (customer name 200, as in
  *  the customers route, so a customer the list carries can always be asked for; city 100; email 190). */
-export const MOLD_LIMITS = {description: 200, moldNo: 40, designUrl: 1000, notes: 2000, customerName: 200, address: 300, city: 100, salesmanName: 160, email: 160, crmMemberId: 64, cancelReason: 500, erpCode: 50};
+export const MOLD_LIMITS = {description: 200, moldNo: 40, designUrl: 1000, notes: 2000, customerName: 200, address: 300, city: 100, salesmanName: 160, email: 160, crmMemberId: 64, cancelReason: 500, erpCode: 50, approvalNote: 500};
 export const MOLD_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const MOLD_TIMEOUT_MS = 10_000;
 export const MOLD_STATUS_BATCH = 200;
@@ -871,9 +871,9 @@ export function moldReturned(value) {
  * crmRequestId when it came from the CRM; one registered in the products application by its requestRef (the products update of
  * 2026-11-05: it has no number while it waits for the sales manager), or by its orderNo when production sent no requestRef (the
  * application before that update): one of them only. Throws on a value production refuses.
- * @param {{id?: string|null, requestRef?: string|null, orderNo?: number|null, action: string, by: {name?: string, email?: string}, termsAccepted?: boolean}} input
+ * @param {{id?: string|null, requestRef?: string|null, orderNo?: number|null, action: string, by: {name?: string, email?: string}, termsAccepted?: boolean, note?: string|null}} input
  */
-export function moldApprovalBody({id = null, requestRef = null, orderNo = null, action, by, termsAccepted = false}) {
+export function moldApprovalBody({id = null, requestRef = null, orderNo = null, action, by, termsAccepted = false, note = null}) {
   const named = [id, requestRef, orderNo].filter(value => value !== null).length;
   if (named !== 1) throw new Error(id === null ? requestRef === null ? 'crmRequestId' : 'requestRef' : 'crmRequestId');
   if (id !== null && !MOLD_ID.test(id)) throw new Error('crmRequestId');
@@ -882,11 +882,18 @@ export function moldApprovalBody({id = null, requestRef = null, orderNo = null, 
   if (!MOLD_APPROVAL_ACTIONS.includes(action)) throw new Error('action');
   const name = moldText(by?.name), email = moldText(by?.email);
   if (!name || length(name) > MOLD_LIMITS.salesmanName) throw new Error('by.name');
-  /** @type {{crmRequestId?: string, requestRef?: string, orderNo?: number, action: string, by: {name: string, email?: string}}} */
+  /** @type {{crmRequestId?: string, requestRef?: string, orderNo?: number, action: string, by: {name: string, email?: string}, termsAccepted?: boolean, note?: string}} */
   const body = id !== null ? {crmRequestId: id, action, by: {name}} : requestRef !== null ? {requestRef, action, by: {name}} : {orderNo: /** @type {number} */ (orderNo), action, by: {name}};
   if (email && length(email) <= MOLD_LIMITS.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) body.by.email = email;
   // 2026-11-10: an approval carries the sales manager's acknowledgement of the payment terms (ignored by the application before).
   if (action === 'approve' && termsAccepted === true) body.termsAccepted = true;
+  // 2026-11-29 (the products application's #80, the owner's request): the sales manager's optional note with the approval, up to 500
+  // characters, its ends trimmed; sent with approve only (production refuses a bad one even with withdraw), and never when empty.
+  const text = action === 'approve' && typeof note === 'string' ? note.trim() : '';
+  if (text) {
+    if (length(text) > MOLD_LIMITS.approvalNote) throw new Error('note');
+    body.note = text;
+  }
   return body;
 }
 

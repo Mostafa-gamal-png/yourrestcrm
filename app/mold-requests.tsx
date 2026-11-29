@@ -56,6 +56,14 @@ function SignedBy({signature,href,state,say}:{signature:MoldSignature;href?:stri
 function TermsAccept({checked,onChange,disabled,say}:{checked:boolean;onChange:(next:boolean)=>void;disabled?:boolean;say:Say}){
  return <label className="mold-terms-accept"><input type="checkbox" checked={checked} disabled={disabled} onChange={event=>onChange(event.target.checked)}/><span>{say(...MOLD_TERMS_ACCEPT_TEXT)}</span></label>;
 }
+/** The sales manager's optional note with the approval (2026-11-29, the owner's request through the products application's #80): sent
+ *  with the approval only, up to 500 characters, nothing when empty; production, finance and their notices read it. */
+function ApprovalNote({value,onChange,disabled,say,contextKey}:{value:string;onChange:(next:string)=>void;disabled?:boolean;say:Say;contextKey:string}){
+ return <VoiceField label={say('ملاحظة مع الاعتماد (اختيارية)','Note with the approval (optional)')} value={value} onChange={onChange} multiline full rows={2} disabled={disabled}
+  className="mold-approval-note" contextKey={'mold-approval-note:'+contextKey} inputProps={{maxLength:MOLD_LIMITS.approvalNote,dir:'auto'}}/>;
+}
+/** What an approval sends of the note: its ends trimmed, nothing when empty. */
+const approvalNoteOf=(value:string|undefined)=>{const note=(value||'').trim();return note?{note}:{};};
 /** A deferred payment's terms in words (2026-11-10), '' for none. */
 const termsText=(terms:MoldPaymentTerms|null|undefined,say:Say)=>terms&&moldPaymentTermsNames[terms]?say(...moldPaymentTermsNames[terms]):'';
 /** «أعادته المالية: <reason> · <time>» (2026-11-10): finance sent the request back to sales. The name when it says more than «finance»;
@@ -324,6 +332,7 @@ function MoldPendingList({pending,ownList,say,onOpen,onChanged}:{pending:MoldPen
  const [busy,setBusy]=useState<string|null>(null),[errors,setErrors]=useState<Record<string,{text:string;label:string}>>({}),[approved,setApproved]=useState<MoldPendingAnswer['items']>([]);
  // The acknowledgement of the payment terms ticked for each item (2026-11-10).
  const [accepted,setAccepted]=useState<Record<string,boolean>>({});
+ const [notes,setNotes]=useState<Record<string,string>>({});
  // Read on each new list (state adjusted while rendering, not in an effect): a copy dropped here stays dropped should the request
  // leave the list again later.
  const [listed,setListed]=useState(pending);
@@ -343,7 +352,7 @@ function MoldPendingList({pending,ownList,say,onOpen,onChanged}:{pending:MoldPen
   try{
    if(!target)throw new Error(say('تعذّر تحديد الطلب؛ حدّث الصفحة.','The request could not be named; refresh the page.'));
    // page 'refs': this release's page, whose number (an item production gave no requestRef) the server checks against production now.
-   await submitJson('/api/mold-requests',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...target,page:'refs',...(action==='approve-order'?{termsAccepted:true}:{}),requestId:keys.current.get(name)})},{language:getLanguage()});
+   await submitJson('/api/mold-requests',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...target,page:'refs',...(action==='approve-order'?{termsAccepted:true,...approvalNoteOf(notes[key])}:{}),requestId:keys.current.get(name)})},{language:getLanguage()});
    keys.current.delete(name);
    setApproved(previous=>action==='approve-order'?[...previous.filter(other=>moldPendingKey(other)!==key),item]:previous.filter(other=>moldPendingKey(other)!==key));
    onChanged();
@@ -389,6 +398,7 @@ function MoldPendingList({pending,ownList,say,onOpen,onChanged}:{pending:MoldPen
    <div className="mold-actions">
     {done?<><span className="mold-pending-done"><BadgeCheck size={16} aria-hidden="true"/>{say('اعتمدته الآن','You approved it')}</span><button type="button" className="btn subtle" disabled={busy!==null} onClick={()=>void run(item,'withdraw-order')}>{busy===key?<Loader2 className="spin" size={16}/>:<Undo2 size={16}/>}{say('سحب الاعتماد','Withdraw approval')}</button></>
      :<><TermsAccept checked={!!accepted[key]} disabled={busy!==null} onChange={next=>setAccepted(previous=>({...previous,[key]:next}))} say={say}/>
+      <ApprovalNote value={notes[key]||''} disabled={busy!==null} onChange={next=>setNotes(previous=>({...previous,[key]:next}))} say={say} contextKey={key}/>
       <button type="button" className="btn primary" disabled={busy!==null||!accepted[key]} onClick={()=>void run(item,'approve-order')}>{busy===key?<Loader2 className="spin" size={16}/>:<BadgeCheck size={16}/>}{say('اعتماد','Approve')}</button></>}
     {item.inCrm&&item.crmRequestId&&(!done||inList)&&<button type="button" className="btn subtle" onClick={()=>void opening(item)}>{say('فتح الطلب','Open request')}</button>}
     {/* An older request's design link, as production holds it (no longer asked for since 2026-11-03): shown read-only. */}
@@ -441,7 +451,7 @@ function specsRows(specs:MoldSpecs,payment:MoldPayment|null,terms:MoldPaymentTer
  *  here. */
 function MoldRequestSheet({view:initial,current,linkReady,quotePo=false,signs=false,statusAt,customers,uploads,uploading,onClose,onChanged}:{view:MoldRequestView;current:MoldPendingAnswer['items'][number]|null;linkReady:boolean;quotePo?:boolean;signs?:boolean;statusAt:string|null;customers:Row[];uploads:DesignUploadQueue;uploading:DesignUpload[];onClose:()=>void;onChanged:()=>void}){
  const {language}=useLanguage(),say:Say=(ar,en)=>language==='en'?en:ar;
- const [termsAccepted,setTermsAccepted]=useState(false);
+ const [termsAccepted,setTermsAccepted]=useState(false),[approvalNote,setApprovalNote]=useState('');
  const [view,setView]=useState(initial),[editing,setEditing]=useState(false),[cancelling,setCancelling]=useState(false),[reason,setReason]=useState(''),[reasonError,setReasonError]=useState(''),[pullError,setPullError]=useState<string>('');
  const done=useCallback((next:MoldRequestView|null)=>{if(next)setView(next);onChanged();},[onChanged]);
  const action=useMoldAction(done);
@@ -528,7 +538,8 @@ function MoldRequestSheet({view:initial,current,linkReady,quotePo=false,signs=fa
    {action.error&&<p className="form-error" role="alert">{t(action.error)}</p>}
    <div className="mold-actions">
     {approving&&<><TermsAccept checked={termsAccepted} disabled={action.busy} onChange={setTermsAccepted} say={say}/>
-     <button type="button" className="btn primary" disabled={action.busy||!termsAccepted} onClick={()=>void action.run({action:'approve',id:view.id,termsAccepted:true})}>{action.busy?<Loader2 className="spin" size={16}/>:<BadgeCheck size={16}/>}{say('اعتماد','Approve')}</button></>}
+     <ApprovalNote value={approvalNote} disabled={action.busy} onChange={setApprovalNote} say={say} contextKey={view.id}/>
+     <button type="button" className="btn primary" disabled={action.busy||!termsAccepted} onClick={()=>void action.run({action:'approve',id:view.id,termsAccepted:true,...approvalNoteOf(approvalNote)})}>{action.busy?<Loader2 className="spin" size={16}/>:<BadgeCheck size={16}/>}{say('اعتماد','Approve')}</button></>}
     {view.can.withdraw&&<button type="button" className="btn subtle" disabled={action.busy} onClick={()=>void action.run({action:'withdraw',id:view.id})}>{action.busy?<Loader2 className="spin" size={16}/>:<Undo2 size={16}/>}{say('سحب الاعتماد','Withdraw approval')}</button>}
     {view.can.resend&&<button type="button" className="btn primary" disabled={action.busy||!linkReady} onClick={()=>void action.run({action:'resend',id:view.id})}>{action.busy?<Loader2 className="spin" size={16}/>:<Send size={16}/>}{say('إعادة الإرسال','Resend')}</button>}
     {view.can.edit&&<button type="button" className="btn subtle" disabled={action.busy} onClick={()=>setEditing(true)}>{say('تعديل الطلب','Edit request')}</button>}
