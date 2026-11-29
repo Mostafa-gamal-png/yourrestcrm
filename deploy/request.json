@@ -1,1 +1,1 @@
-{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-Marketer-Region-20261128.zip","sha256":"f566c875ef9e9a1a56566a6bccac1a07d218df67dd5295d443407d244e23f1e2","stage":"yourrest-crm-update-marketer-region-20261128","helper":"yourrest-activate-update-marketer-region.cjs"}
+{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-Approval-Note-20261129.zip","sha256":"f2b5fb6594811010df6ea87d299562674a3751b23db3aa46c2b4803a98abf45c","stage":"yourrest-crm-update-approval-note-20261129","helper":"yourrest-activate-update-approval-note.cjs"}
