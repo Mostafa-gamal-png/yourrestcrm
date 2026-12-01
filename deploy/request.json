@@ -1,1 +1,1 @@
-{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-Approval-Note-20261129.zip","sha256":"f2b5fb6594811010df6ea87d299562674a3751b23db3aa46c2b4803a98abf45c","stage":"yourrest-crm-update-approval-note-20261129","helper":"yourrest-activate-update-approval-note.cjs"}
+{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-Abroad-20261201.zip","sha256":"2a1d2581b74055999c12bc779d086433c676bd69ece116e295fc28c8a372728a","stage":"yourrest-crm-update-abroad-20261201","helper":"yourrest-activate-update-abroad.cjs"}
