@@ -279,7 +279,7 @@ try {
   await englishBox.uncheck();
   ok((await englishClears.innerText()).includes('Their ERP codes will not change.'), 'English: unchecked, the codes stay');
   check([await dialog.locator('[data-section=choose] button.erp-customers-pick').allInnerTexts(), (await dialog.locator('.erp-customers-apply').innerText()).trim()], [['This one', 'This one', 'New customer', 'Leave it'], 'Update 0 code(s) and add 1 customer(s)'], 'English buttons');
-  check(await dialog.locator('#erp-customers-region option').allInnerTexts(), ['Region not specified', 'Central', 'Eastern', 'Western', 'Northern', 'Southern'], 'English region names');
+  check(await dialog.locator('#erp-customers-region option').allInnerTexts(), ['Region not specified', 'Central', 'Eastern', 'Western', 'Northern', 'Southern', 'Outside the Kingdom'], 'English region names (with «خارج المملكة» since 2026-12-01)');
   const words = await ownWords();
   ok(!/[\u0600-\u06ff]/.test(words), 'English: no Arabic left with the choose and new sections: ' + (words.match(/\S*[\u0600-\u06ff]\S*/g) || []).slice(0, 5).join(' | '));
   await admin.setViewportSize(PHONE);

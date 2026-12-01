@@ -93,7 +93,7 @@ try {
     [8, '33', 'same', 'badr', 'both', false, false, 0, false],
     [9, '', 'invalid', '', '', false, false, 0, false],
   ], 'auto by phone and name, choose, new, same, invalid');
-  check([body.newRegions, body.newRegion], [['', 'الوسطى', 'الشرقية', 'الغربية', 'الشمالية', 'الجنوبية'], ''], 'the regions the administrator may give new customers, «المنطقة غير محددة» by default');
+  check([body.newRegions, body.newRegion], [['', 'الوسطى', 'الشرقية', 'الغربية', 'الشمالية', 'الجنوبية', 'خارج المملكة'], ''], 'the regions the administrator may give new customers («خارج المملكة» included since 2026-12-01), «المنطقة غير محددة» by default');
   check(body.rows[2].candidates.map(c => c.id).sort(), ['twinA', 'twinB'], 'both customers of the same name are offered');
   check(body.rows[0].candidates[0], {id: 'nour', name: 'مصنع النور', internalCode: 'YR-C-' + String(await internal('nour')).padStart(6, '0'), code: 'OLD-1', region: 'الوسطى', phones: ['4567'], matchedBy: 'both'}, 'a candidate: name, Yourrest code, current ERP code, region, last 4 phone digits');
   check([body.rows[0].from, body.rows[0].to], ['OLD-1', '12'], 'before → after');
