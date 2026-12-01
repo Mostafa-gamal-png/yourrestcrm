@@ -7,11 +7,12 @@ import {createRequire} from 'node:module';
 import ts from 'typescript';
 const require = createRequire(import.meta.url);
 const compile = file => ts.transpileModule(fs.readFileSync(file, 'utf8'), {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}}).outputText;
-const place = {}, fields = {}, border = {}, kingdom = {};
+const place = {}, fields = {}, border = {}, kingdom = {}, regions = {};
 vm.runInNewContext(compile('lib/customer-location.ts'), {exports: place});
 vm.runInNewContext(compile('lib/kingdom-border.ts'), {exports: border});
+vm.runInNewContext(compile('lib/regions.ts'), {exports: regions});
 vm.runInNewContext(compile('lib/kingdom.ts'), {exports: kingdom, require: name => name === './kingdom-border' ? border : (() => { throw Error('unexpected import ' + name); })()});
-vm.runInNewContext(compile('lib/customer-fields.ts'), {exports: fields, require: name => name === 'zod' ? require('zod') : name === './customer-location' ? place : name === './kingdom' ? kingdom : (() => { throw Error('unexpected import ' + name); })(), Date, Number, Math, Object});
+vm.runInNewContext(compile('lib/customer-fields.ts'), {exports: fields, require: name => name === 'zod' ? require('zod') : name === './customer-location' ? place : name === './kingdom' ? kingdom : name === './regions' ? regions : (() => { throw Error('unexpected import ' + name); })(), Date, Number, Math, Object});
 // Objects built in the compiled modules belong to another realm: compare them by value.
 const plain = value => JSON.parse(JSON.stringify(value ?? null));
 let checks = 0;
@@ -89,4 +90,11 @@ eq(fields.customerLocationProblem(byHand('26.4373, 50.0344')), null, 'a place in
   eq(fields.prepareCustomerLocation({...kept}, kept), null, 'a place saved earlier outside the Kingdom is kept as it is');
   eq(fields.prepareCustomerLocation({...kept, location: '25.2900, 51.5400'}, kept), 'موقع العميل خارج حدود المملكة العربية السعودية. اختر نقطة داخلها.', 'but moving it to another place outside is refused');
 }
+// A customer «خارج المملكة» (2026-12-01): its place may be anywhere; any other region's is still held to the Kingdom. The region is the
+// record's own unless given explicitly (the region it will be saved with).
+const OUTSIDE = 'موقع العميل خارج حدود المملكة العربية السعودية. اختر نقطة داخلها.';
+eq([fields.customerLocationProblem({...byHand('25.2048, 55.2708'), region: 'خارج المملكة'}), fields.customerLocationProblem({...byHand('30.0444, 31.2357'), region: 'خارج المملكة'}), fields.customerLocationProblem({...byHand('51.5072, -0.1276'), region: 'abroad'})], [null, null, null], 'abroad: Dubai, Cairo and London are taken');
+eq([fields.customerLocationProblem({...byHand('30.0444, 31.2357'), region: 'الغربية'}), fields.customerLocationProblem({...byHand('30.0444, 31.2357'), region: ''}), fields.customerLocationProblem({...byHand('30.0444, 31.2357'), region: 'خارج  المملكة'})], [OUTSIDE, OUTSIDE, OUTSIDE], 'any other region, none, or a misspelt one: refused as before');
+eq([fields.prepareCustomerLocation({...byHand('30.0444, 31.2357'), region: 'الغربية'}, undefined, Date.now(), 'خارج المملكة'), fields.prepareCustomerLocation({...byHand('30.0444, 31.2357'), region: 'خارج المملكة'}, undefined, Date.now(), 'الغربية')], [null, OUTSIDE], 'the region given explicitly decides');
+eq(fields.customerLocationProblem({...byHand('24.7136, 46.6753'), region: 'خارج المملكة'}), null, 'abroad: a place inside the Kingdom is taken too');
 console.log(JSON.stringify({ok: true, checks, coverage: 'coordinate text formats (Arabic comma, maps links, query links) and refusals; hand-placed points stored as numbers without capture metadata; stale capture claims refused; the form check without the clock and without side effects', realBrowser: false, realDevice: false}));

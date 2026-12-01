@@ -357,6 +357,44 @@ try {
   check([inlineRow.data.latitude, inlineRow.data.longitude, inlineRow.data.locationSource], [21.6, 39.2, undefined], 'with the typed place');
   ok((await visit.locator('.visit-selected-customer').innerText()).includes('مصنع الزيارة الجديد'), 'and selected for the visit');
 
+  // ---- «خارج المملكة» (2026-12-01): the sixth region, last among the choices; its customer's map opens wide, takes a tap beyond the
+  // Kingdom with no refusal, and the customer is stored there.
+  const abroadPage = await open('owner', {viewport: DESKTOP});
+  await goDesktop(abroadPage, 'العملاء');
+  dialog = await addCustomer(abroadPage);
+  place = placeField(dialog);
+  check((await dialog.locator('.customer-region-field label.customer-choice').allInnerTexts()).map(text => text.trim()), ['الشمالية', 'الجنوبية', 'الغربية', 'الشرقية', 'الوسطى', 'خارج المملكة'], 'the six regions, «خارج المملكة» last');
+  await labelled(dialog, 'اسم المصنع').fill('مصنع خارج المملكة');
+  await labelled(dialog, 'المدينة').fill('القاهرة');
+  await region(dialog, 'خارج المملكة');
+  await mode(dialog, OTHER).click();
+  await place.fill('');
+  await dialog.getByRole('button', {name: MAP, exact: true}).click();
+  picker = abroadPage.locator('.location-picker-dialog');
+  await picker.waitFor();
+  const wide = picker.locator('.location-picker-map');
+  await eventually(async () => (await wide.locator('.leaflet-tile-loaded').count()) > 0, 'the wide map draws its tiles');
+  await settle(abroadPage);
+  check([await wide.locator('path.kingdom-mask').count(), await wide.locator('path.kingdom-border').count()], [0, 1], 'no grey beyond the Kingdom for this customer, the border still drawn');
+  const area = await wide.boundingBox();
+  await wide.click({position: {x: area.width * 0.2, y: area.height / 2}});
+  await picker.locator('.location-picker-pin').waitFor();
+  const far = await label(picker);
+  ok(far.longitude < 34.2, 'a tap west of the Kingdom places the pin there (longitude ' + far.longitude + ')');
+  check(await picker.locator('.location-picker-note[role=alert]').count(), 0, 'with no refusal');
+  await shot(abroadPage, 'location-abroad-map');
+  await picker.getByRole('button', {name: 'تأكيد الموقع', exact: true}).click();
+  await picker.waitFor({state: 'detached'});
+  check((await place.inputValue()).split(',').map(Number), [far.latitude, far.longitude], 'the place abroad is the field\'s value');
+  await eventually(async () => !(await save(dialog).isDisabled()), 'saving opens');
+  const storedAbroad = abroadPage.waitForResponse(response => new URL(response.url()).pathname === '/api/crm' && response.request().method() === 'POST');
+  await save(dialog).click();
+  check((await storedAbroad).status(), 200, 'the customer abroad is saved');
+  await dialog.waitFor({state: 'detached'});
+  const abroadRow = await customerNamed('مصنع خارج المملكة');
+  check([abroadRow.data.region, abroadRow.data.city, abroadRow.data.longitude], ['خارج المملكة', 'القاهرة', far.longitude], 'stored abroad with its place');
+  await abroadPage.context().close();
+
   check(errors, [], 'no page error was raised');
   console.log(JSON.stringify({ok: true, checks, screenshots, scope: 'new-customer location in real Chromium: phone default, typed coordinates and maps link, map tap and pin drag, silent phone, offline queue, inline visit customer; phone and desktop sizes', realBrowser: true, realDevice: false}));
 } finally {

@@ -37,7 +37,7 @@ const yesNo=(late:boolean,say:Say)=>late?say('نعم','Yes'):say('لا','No');
 /** Words of the application with an English form (the product list of a request and the regions, as lib/locales/en.json has them); what
  *  people typed (names, cities, reasons) stays as typed. */
 const ENGLISH:Record<string,string>={'قوالب البلوك المتحركة':'Molds for mobile block machines','قوالب البلوك الثابتة':'Molds for stationary block machines','لمامة البلوك':'Block stacker','ماكينة إنتاج البلوكة المتحركة':'Mobile block-making machine','قطع غيار المكائن المتحركة':'Mobile machine spare parts','خلاطات البلوك':'Block mixers','خلاطات الخرسانة الجاهزة':'Ready-mix concrete mixers','خدمات صيانة':'Maintenance services',
- 'الوسطى':'Central','الشرقية':'Eastern','الغربية':'Western','الشمالية':'Northern','الجنوبية':'Southern','المنطقة غير محددة':'Region not specified','غير محدد':'Unspecified'};
+ 'الوسطى':'Central','الشرقية':'Eastern','الغربية':'Western','الشمالية':'Northern','الجنوبية':'Southern','خارج المملكة':'Outside the Kingdom','المنطقة غير محددة':'Region not specified','غير محدد':'Unspecified'};
 const english=(text:string,say:Say)=>say(text,ENGLISH[text]||text);
 export type DetailTable={header:string[];rows:BookCell[][]};
 const nameOf=(members:{id:string;name:string}[])=>(id:string|null|undefined)=>id?members.find(member=>member.id===id)?.name||'':'';

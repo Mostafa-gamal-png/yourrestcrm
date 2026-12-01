@@ -15,7 +15,7 @@ const {DatabaseSync} = require('node:sqlite');
 
 const SALES_TEAM_ROLES = ['supervisor', 'rep', 'marketing'];
 const REGION_IDS = ['central', 'eastern', 'western', 'northern', 'southern', 'unassigned'];
-const REGION_NAMES = {central: 'الوسطى', eastern: 'الشرقية', western: 'الغربية', northern: 'الشمالية', southern: 'الجنوبية', unassigned: 'المنطقة غير محددة'};
+const REGION_NAMES = {central: 'الوسطى', eastern: 'الشرقية', western: 'الغربية', northern: 'الشمالية', southern: 'الجنوبية', abroad: 'خارج المملكة', unassigned: 'المنطقة غير محددة'};
 
 const riyadhDay = iso => {
   const time = Date.parse(iso);

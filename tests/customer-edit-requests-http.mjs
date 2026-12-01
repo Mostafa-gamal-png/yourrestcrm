@@ -18,7 +18,9 @@ const members = [
   {id: 'rep2', role: 'rep', sup: 'sup2', region: 'eastern', name: 'المندوب خالد'},
   {id: 'lone', role: 'rep', sup: 'mgr', region: 'eastern', name: 'مندوب بلا مشرف'},
   {id: 'csm', role: 'customer_service_manager', sup: 'mgr', name: 'مدير خدمة العملاء'},
-  {id: 'cs', role: 'customer_service', sup: 'csm', name: 'خدمة العملاء'}
+  {id: 'cs', role: 'customer_service', sup: 'csm', name: 'خدمة العملاء'},
+  // «خارج المملكة» ticked beside the Eastern region (2026-12-01).
+  {id: 'repab', role: 'rep', sup: 'sup', region: 'eastern,abroad', name: 'مندوب الشرقية وخارج المملكة'}
 ];
 let checks = 0;
 const eq = (actual, expected, message) => { assert.deepEqual(actual, expected, message); checks++; };
@@ -133,6 +135,27 @@ try {
   const offlineBody = {...await edit('c1', {phone: '0555555555'}), offline: {memberId: 'rep1', capturedAt: new Date().toISOString().replace(/\.\d+Z$/, '.000Z')}};
   eq((await send('rep1', offlineBody, 400)).error, 'هذا الإجراء يتطلب اتصالًا مباشرًا.', 'an offline edit: refused');
   eq(await waiting('c1'), 0, 'no request');
+
+  // «خارج المملكة» (2026-12-01, the owner: «عايز يكون فى المناطق للمندوب عند تعديل العميل خارج المملكة»): a sixth region. A customer
+  // there may have its place outside the Kingdom; any other customer's still may not. An every-region account reaches it; an account
+  // whose regions are ticked needs it ticked too; a representative's change of region waits for both approvals as before.
+  const OUTSIDE = 'موقع العميل خارج حدود المملكة العربية السعودية. اختر نقطة داخلها.';
+  await insert('cab', 'repab', {}); await insert('cab2', 'repab', {});
+  eq((await send('owner', await edit('cab', {location: '30.0444000, 31.2357000'}), 400)).error, OUTSIDE, 'a place in Cairo for a customer of the Eastern region: refused');
+  sent = await send('owner', await edit('cab', {region: 'خارج المملكة', city: 'القاهرة', location: '30.0444000, 31.2357000'}));
+  let abroad = await stored('cab');
+  eq([sent.pendingApproval, abroad.data.region, abroad.data.city, abroad.data.latitude, abroad.data.longitude, abroad.assigned_to], [undefined, 'خارج المملكة', 'القاهرة', 30.0444, 31.2357, 'repab'], 'the administrator: abroad with its place in Cairo, saved directly');
+  eq((await send('owner', await edit('cab', {location: '25.2048000, 55.2708000'}))).pendingApproval, undefined, 'and moved to Dubai: still abroad, taken');
+  eq((await send('owner', await edit('cab', {region: 'الشرقية', location: '25.2100000, 55.2800000'}), 400)).error, OUTSIDE, 'back to the Eastern region with a new place abroad: refused');
+  eq((await send('owner', await edit('c1', {region: 'خارج المملكة'}), 400)).error, 'منطقة العميل لا تطابق صلاحية المندوب المسؤول', 'a customer whose representative has not that region: refused');
+  eq((await send('rep1', await edit('c1', {region: 'خارج المملكة'}), 403)).error, 'لا يمكنك إنشاء أو نقل عميل خارج منطقتك المسموح بها', 'a representative of the Eastern region only: refused');
+  before = await stored('cab2');
+  sent = await send('repab', await edit('cab2', {region: 'خارج المملكة', city: 'دبي', location: '25.2048000, 55.2708000'}));
+  eq([sent.pendingApproval, sent.approvalStage, (await stored('cab2')).version], [true, 'supervisor', before.version], 'a representative with it ticked: the change waits for their supervisor, as any');
+  eq((await decide('sup', 'approve', sent.requestId)).stage, 'sales_manager', 'the supervisor passes it on');
+  await decide('mgr', 'approve', sent.requestId);
+  abroad = await stored('cab2');
+  eq([abroad.data.region, abroad.data.city, abroad.data.latitude, abroad.assigned_to], ['خارج المملكة', 'دبي', 25.2048, 'repab'], 'approved: abroad, its place in Dubai');
 
   // A supervisor deactivated while a request waits for them: the sales manager may decide it, read live.
   // (The supplier: since 2026-11-26 a representative's own customer's machine count and types are saved directly, lib/customer-capacity.ts.)

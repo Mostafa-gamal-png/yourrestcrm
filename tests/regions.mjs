@@ -50,6 +50,14 @@ eq(R.regionMembers(team,member('western','me')).map(m=>m.id),['west'],'one regio
 eq(R.regionMembers(team,member('all','me')).map(m=>m.id),['owner','east','two','west','none'],'all sees everyone');
 eq(R.regionMembers(team,team[3]).map(m=>m.id),['west'],'and always themself');
 
+// ---- «خارج المملكة» (2026-12-01): a sixth region, before `unassigned`, so every scope stored before stays canonical
+eq(R.regionOptions.map(([id])=>id),['central','eastern','western','northern','southern','abroad','unassigned'],'the catalogue: abroad before unassigned');
+for(const stored of ['all','central','central,eastern','eastern,southern','central,eastern,western,northern,southern','central,unassigned','unassigned'])eq(R.isRegionScope(stored),true,stored+' is still canonical');
+eq([R.canonicalRegionScope(['unassigned','abroad','central']),R.canonicalRegionScope('abroad'),R.regionLabel('abroad'),R.regionLabel('eastern,abroad')],['central,abroad,unassigned','abroad','خارج المملكة','الشرقية، خارج المملكة'],'its id and name in scopes');
+eq([R.customerRegionScope('خارج المملكة'),R.customerRegionScope('المنطقة خارج المملكة'),R.isAbroadRegion('خارج المملكة'),R.isAbroadRegion('abroad'),R.isAbroadRegion('الشرقية'),R.isAbroadRegion(''),R.ABROAD_REGION],['abroad','abroad',true,true,false,false,'خارج المملكة'],'a customer abroad');
+eq([R.memberCanAccessRegion(member('all'),'خارج المملكة'),R.memberCanAccessRegion(member('central,eastern,western,northern,southern'),'خارج المملكة'),R.memberCanAccessRegion(member('eastern,abroad'),'خارج المملكة'),R.memberCanAccessRegion(member('abroad'),'الشرقية')],[true,false,true,false],'all regions reach it; five ticked do not until it is ticked too');
+eq(R.regionValue(member('abroad')),'خارج المملكة','a member of that region only: new customers start there');
+
 // ---- the SQL that admits rows of an overlapping scope, on real SQLite
 const db=new DatabaseSync(':memory:');
 db.exec("CREATE TABLE rows(id TEXT PRIMARY KEY, region_scope TEXT NOT NULL)");

@@ -1,6 +1,10 @@
 import type {Member,Row} from './crm';
-/** Sales territories in the supplied customer sheet, not administrative provinces. */
-export const regionOptions=[['central','الوسطى'],['eastern','الشرقية'],['western','الغربية'],['northern','الشمالية'],['southern','الجنوبية'],['unassigned','المنطقة غير محددة']] as const;
+/** Sales territories in the supplied customer sheet, not administrative provinces; «خارج المملكة» (2026-12-01, the owner: «عايز يكون فى
+ *  المناطق للمندوب عند تعديل العميل خارج المملكة») is a customer abroad, whose place may lie outside the Kingdom (lib/customer-fields.ts).
+ *  New ids go before `unassigned`, so every scope stored before stays canonical. */
+export const regionOptions=[['central','الوسطى'],['eastern','الشرقية'],['western','الغربية'],['northern','الشمالية'],['southern','الجنوبية'],['abroad','خارج المملكة'],['unassigned','المنطقة غير محددة']] as const;
+/** The region of a customer outside the Kingdom. */
+export const ABROAD_REGION='خارج المملكة';
 export const regionIds=regionOptions.map(([id])=>id) as unknown as readonly string[];
 export const regionScopes=['all',...regionOptions.map(([id])=>id)] as const;
 /** A member's stored scope: `all`, one region id, or several region ids joined by commas in the catalogue's order
@@ -23,6 +27,8 @@ export const regionLabel=(scope:string)=>scope==='all'?'كل المناطق':sco
 /** The labels one by one, for a form or a cell that lists them. */
 export const regionLabels=(scope:string)=>scope==='all'?['كل المناطق']:scopeRegions(scope).map(id=>regionOptions.find(([option])=>option===id)![1]);
 export function customerRegionScope(value:unknown){const label=String(value||'').trim().replace(/^المنطقة\s+/,'');return regionOptions.find(([id,name])=>id===label||name===label)?.[0]||'unassigned';}
+/** Whether a customer's region is «خارج المملكة» (its place need not be inside the Kingdom). */
+export const isAbroadRegion=(value:unknown)=>customerRegionScope(value)==='abroad';
 /** The region a new customer of this member is filled with: the member's only region, or nothing when they choose among several or see all. */
 export const regionValue=(member:Member)=>{const regions=scopeRegions(regionScope(member));return regions.length===1&&regions[0]!=='unassigned'?regionLabel(regions[0]):'';};
 export const memberCanAccessRegion=(member:Member,value:unknown)=>regionScope(member)==='all'||scopeRegions(regionScope(member)).includes(customerRegionScope(value));

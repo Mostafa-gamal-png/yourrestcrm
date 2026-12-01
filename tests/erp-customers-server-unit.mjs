@@ -105,7 +105,7 @@ ok(/^[a-f0-9]{64}$/.test(preview.snapshot)&&/^[a-f0-9]{64}$/.test(preview.clearS
 eq([count('crm_records',"kind='customer'"),count('crm_audit')],[6,0],'a preview writes nothing');
 eq((await S.importErpCustomers(manager,body())).snapshot,preview.snapshot,'the same file again: the same snapshot');
 const adminPreview=await S.importErpCustomers(await as('admin'),body());
-eq([adminPreview.rows.find(r=>r.row===4).status,adminPreview.newRegions,adminPreview.newRegion],['auto',['','الوسطى','الشرقية','الغربية','الشمالية','الجنوبية'],''],'the administrator reaches the western customer, and a new customer may have any region (none by default)');
+eq([adminPreview.rows.find(r=>r.row===4).status,adminPreview.newRegions,adminPreview.newRegion],['auto',['','الوسطى','الشرقية','الغربية','الشمالية','الجنوبية','خارج المملكة'],''],'the administrator reaches the western customer, and a new customer may have any region, «خارج المملكة» included (none by default)');
 
 // The apply's doors
 const requestId=crypto.randomUUID(),apply=(extra={})=>S.importErpCustomers(manager,body({action:'apply',requestId,snapshot:preview.snapshot,adds:1,...extra}));

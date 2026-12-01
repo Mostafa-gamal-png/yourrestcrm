@@ -29,7 +29,7 @@ const maxBytes = 1024 * 1024;
 const pageSize = 20;
 /** «مثل المنطقة أعلاه» in a new row's own region list: that row takes the region chosen for all the new customers. */
 const sameRegion = '*';
-const regionEnglish: Record<string, string> = { 'الوسطى': 'Central', 'الشرقية': 'Eastern', 'الغربية': 'Western', 'الشمالية': 'Northern', 'الجنوبية': 'Southern' };
+const regionEnglish: Record<string, string> = { 'الوسطى': 'Central', 'الشرقية': 'Eastern', 'الغربية': 'Western', 'الشمالية': 'Northern', 'الجنوبية': 'Southern', 'خارج المملكة': 'Outside the Kingdom' };
 const serverEnglish: Record<string, string> = {
   'تغيّرت بيانات العملاء منذ المعاينة؛ أجرِ معاينة جديدة': 'Customer data changed since the preview. Run a new preview.',
   'لم تعرض هذه الشاشة العملاء الجدد الذين سيُضافون؛ حدّث الصفحة وأجرِ معاينة جديدة': 'This screen did not show the new customers that would be added. Reload the page and run a new preview.',

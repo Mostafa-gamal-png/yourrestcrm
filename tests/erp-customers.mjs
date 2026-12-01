@@ -458,7 +458,7 @@ const fileRows=E.erpCustomerRows([sheet([header,line('50','مصنع واحد',''
 eq(match(fileRows,[]).rows.map(o=>[o.row,o.status,o.add]),[[2,'invalid',false],[3,'new',true],[4,'invalid',false],[5,'invalid',false]],'an empty CRM: every valid row with a name is new, the rest invalid');
 
 // ---- the regions a new customer may get
-eq(E.erpNewCustomerRegions(admin),{regions:['','الوسطى','الشرقية','الغربية','الشمالية','الجنوبية'],default:''},'all regions: «المنطقة غير محددة» by default');
+eq(E.erpNewCustomerRegions(admin),{regions:['','الوسطى','الشرقية','الغربية','الشمالية','الجنوبية','خارج المملكة'],default:''},'all regions (with «خارج المملكة» since 2026-12-01): «المنطقة غير محددة» by default');
 eq(E.erpNewCustomerRegions(manager),{regions:['الوسطى'],default:'الوسطى'},'a manager of one region: that region');
 eq(E.erpNewCustomerRegions({...manager,regionScope:'central,eastern,unassigned'}),{regions:['','الوسطى','الشرقية'],default:''},'several regions with «غير محددة»: unassigned by default');
 eq(E.erpNewCustomerRegions({...manager,regionScope:'eastern,western'}),{regions:['الشرقية','الغربية'],default:'الشرقية'},'several regions without it: the first');

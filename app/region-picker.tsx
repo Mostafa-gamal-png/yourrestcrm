@@ -19,7 +19,7 @@ export function MemberRegionField({value,onChange,disabled=false}:{value:string;
 /** A customer's region: free for a member who sees every region, fixed for one with a single region, and a choice among them for one with several. */
 export function CustomerRegionField({value,onChange,me,disabled=false}:{value:string;onChange:(value:string)=>void;me:Member;disabled?:boolean}){
  useLanguage();
- const order=['northern','southern','western','eastern','central'];
+ const order=['northern','southern','western','eastern','central','abroad'];
  const restricted=regionScope(me)!=='all',allowed=scopeRegions(regionScope(me));
  const ids=restricted?order.filter(id=>allowed.includes(id)):order;
  const choices=ids.map(id=>regionOptions.find(option=>option[0]===id)![1]) as string[];

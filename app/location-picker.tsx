@@ -5,6 +5,7 @@ import {Check,Crosshair} from 'lucide-react';
 import {Dialog,DialogContent,DialogDescription,DialogTitle} from '@/components/ui/dialog';
 import {direction,useLanguage} from '@/lib/i18n';
 import {insideKingdom,kingdomBounds} from '@/lib/kingdom';
+import {isAbroadRegion} from '@/lib/regions';
 import {addKingdomLayer} from './kingdom-layer';
 import './location-picker.css';
 
@@ -13,6 +14,8 @@ type View={center:[number,number];zoom:number};
 /** Where the map opens when the customer has no location yet: its region, else the whole kingdom. */
 const regionViews:Record<string,View>={'الشرقية':{center:[26.4,49.7],zoom:9},'الغربية':{center:[21.54,39.17],zoom:8},'الوسطى':{center:[24.71,46.67],zoom:8},'الشمالية':{center:[29.6,40.2],zoom:6},'الجنوبية':{center:[18.22,42.5],zoom:8}};
 const kingdom:View={center:[24,45],zoom:5};
+/** A customer «خارج المملكة» (2026-12-01): the map opens on the region around the Kingdom and is not held to it. */
+const abroadView:View={center:[25,45],zoom:3};
 const pinHtml='<svg viewBox="0 0 24 24" width="38" height="38" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" fill="currentColor" stroke="#fff" stroke-width="1.4"/><circle cx="12" cy="10" r="3" fill="#fff"/></svg>';
 const toPoint=(latlng:Leaflet.LatLng):PickedPoint=>{const wrapped=latlng.wrap();return{latitude:Number(wrapped.lat.toFixed(7)),longitude:Number(wrapped.lng.toFixed(7))};};
 export const pointLabel=(value:PickedPoint)=>`${value.latitude.toFixed(7)}, ${value.longitude.toFixed(7)}`;
@@ -30,14 +33,16 @@ function PickerMap({initial,region,onChange}:{initial:PickedPoint|null;region:st
   void import('leaflet').then(mod=>{
    if(!alive||!container.current)return;
    const L=mod.default||mod;
-   const view:View=first?{center:[first.latitude,first.longitude],zoom:16}:regionViews[where]||kingdom;
-   const m=L.map(container.current,{center:view.center,zoom:view.zoom,minZoom:5,maxZoom:19,maxBounds:kingdomBounds,maxBoundsViscosity:1,zoomControl:false});map.current=m;
+   const abroad=isAbroadRegion(where);
+   const view:View=first?{center:[first.latitude,first.longitude],zoom:16}:abroad?abroadView:regionViews[where]||kingdom;
+   const m=L.map(container.current,abroad?{center:view.center,zoom:view.zoom,minZoom:2,maxZoom:19,zoomControl:false}:{center:view.center,zoom:view.zoom,minZoom:5,maxZoom:19,maxBounds:kingdomBounds,maxBoundsViscosity:1,zoomControl:false});map.current=m;
    L.control.zoom({position:'bottomleft',zoomInTitle:tr('تكبير','Zoom in'),zoomOutTitle:tr('تصغير','Zoom out')}).addTo(m);
    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'}).on('tileerror',()=>{if(alive)setTilesFailed(true);}).on('tileload',()=>{if(alive)setTilesFailed(false);}).addTo(m);
-   addKingdomLayer(L,m);
-   // The place must be inside the Kingdom: a tap beyond its border, or a pin dragged beyond it, is refused and the pin stays where it was.
+   addKingdomLayer(L,m,{mask:!abroad});
+   // The place must be inside the Kingdom (unless the customer is «خارج المملكة»): a tap beyond its border, or a pin dragged beyond it,
+   // is refused and the pin stays where it was.
    const place=(latlng:Leaflet.LatLng)=>{
-    if(!insideKingdom(latlng.lat,latlng.lng)){setOutside(true);if(pin.current&&lastGood.current)pin.current.setLatLng(lastGood.current);return;}
+    if(!abroad&&!insideKingdom(latlng.lat,latlng.lng)){setOutside(true);if(pin.current&&lastGood.current)pin.current.setLatLng(lastGood.current);return;}
     setOutside(false);lastGood.current=latlng;
     if(pin.current)pin.current.setLatLng(latlng);
     else{
