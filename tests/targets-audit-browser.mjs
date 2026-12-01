@@ -84,7 +84,9 @@ try {
   await sale('rep3', 'c3', 'C-FIRST', [[0, 1, 100]], month + '-01');
   await sale('rep3', 'c3', 'C-LAST', [[0, 2, 100]], prevLast);
   await sale('repj', 'cj', 'J-1', [[0, 5, 100], [1, 2, 100]]);
-  await sale('rep1', 'c1', 'P-1', [[0, 4, 100]], prev + '-05');
+  // On the first day of last month: growth compares the month so far with as many days of the previous month (lib/kpis.ts kpiPeriod),
+  // so on the first of a month (2026-12-01) only the previous month's first day is compared.
+  await sale('rep1', 'c1', 'P-1', [[0, 4, 100]], prev + '-01');
   // rep1 sold four months ago and visited in the two months after it (2026-11-15, lib/kpi-baseline.ts, GSCO 2.13.50 and 2.13.51): a
   // representative with no work and no sales document before the three compared months is new, and «العملاء المستردون» does not apply to them
   // yet; a confirmed month without work after their first is a leave and is skipped. With these rep1 is established and the three months

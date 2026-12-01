@@ -31,7 +31,10 @@ const ARABIC = /[؀-ۿ]/;
 
 try {
   app = await bootBuiltApp({members}, {tls: true});
-  const now = new Date().toISOString(), earlier = new Date(Date.now() - 30 * 3600000).toISOString();
+  // «earlier»: before now and inside this month in Riyadh, whose report the pages open on: 30 hours back, or halfway back to the month's
+  // first instant when the month began less than 30 hours ago (on the first of a month, 2026-12-01, 30 hours back was last month's).
+  const monthStart = Date.parse(new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Riyadh'}).format(new Date()).slice(0, 7) + '-01T00:00:00+03:00');
+  const now = new Date().toISOString(), earlier = new Date(Date.now() - Math.min(30 * 3600000, (Date.now() - monthStart) / 2)).toISOString();
   const insert = (id, kind, parent, assigned, data, when = earlier) => app.db.prepare("INSERT INTO crm_records(id,kind,parent_id,assigned_to,branch,data,created_at,updated_at,version,mutation_id) VALUES(?,?,?,?,'الرئيسي',?,?,?,1,'fixture')").bind(id, kind, parent, assigned, JSON.stringify(data), when, when).run();
   const customer = (id, name) => insert(id, 'customer', null, 'rep', {name, branch: 'الرئيسي', assignedTo: 'rep', region: 'الوسطى', city: 'الرياض', customerStatus: 'نشط', phone: '0551234567', contact: 'م', code: ''});
   const kase = (id, customerId, data = {}) => app.db.prepare('INSERT INTO crm_service_cases(id,customer_id,status,creator_id,service_manager_id,sales_manager_id,assigned_to,supervisor_id,data,created_at,updated_at,version,mutation_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,2,?)')

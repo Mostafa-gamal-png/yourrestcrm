@@ -86,9 +86,12 @@ try {
   const heldId = await keep('c-held');
   await quote('q-held', 'c-held', 'Qut-500', day);
   await erp('inv-other', 'rep2', 'C-OTH', day, 900000, ['Qut-500']);
-  await erp('inv-early', 'rep', 'C-NONE', dayAgo(1), 50000, ['Qut-500']);
+  // The day before is the previous month's last day on the first of a month (2026-12-01): that invoice is read in its own month.
+  const early = dayAgo(1), earlyMonth = early.slice(0, 7);
+  await erp('inv-early', 'rep', 'C-NONE', early, 50000, ['Qut-500']);
   let now = await sales(month);
-  eq([now.sales.some(s => s.id === 'inv-other'), now.sales.some(s => s.id === 'inv-early'), now.serviceFullSales.some(s => ['inv-other', 'inv-early'].includes(s.id))], [true, true, false], 'another customer\'s invoice naming it, and one dated before it, stay in the achievement');
+  const before = earlyMonth === month ? now : await sales(earlyMonth);
+  eq([now.sales.some(s => s.id === 'inv-other'), before.sales.some(s => s.id === 'inv-early'), [...now.serviceFullSales, ...before.serviceFullSales].some(s => ['inv-other', 'inv-early'].includes(s.id))], [true, true, false], 'another customer\'s invoice naming it, and one dated before it, stay in the achievement');
 
   // ---- 2. the ERP return of a full sale follows it, up to it
   await keep('c-k');
