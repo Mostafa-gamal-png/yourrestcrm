@@ -33,7 +33,8 @@ wake() { "$NODE" -e 'fetch(process.argv[1]+"/login",{redirect:"manual",signal:Ab
 waiting_for_start() { grep -q 'MIGRATION_NOT_APPLIED_START_APP_FIRST' "$1"; }
 cleanup() {
   if [ ! -f "$HOME/yourrest-deploy/prune.cjs" ]; then echo "PRUNE SKIPPED: the cleanup tool was not uploaded"; return 0; fi
-  "$NODE" "$HOME/yourrest-deploy/prune.cjs" --auto 2 || echo "PRUNE DID NOT FINISH; THE DEPLOY STANDS"
+  # At most 20 minutes, so a slow cleanup never runs the deploy past the 45 minutes the workflow waits for its result.
+  timeout 1200 "$NODE" "$HOME/yourrest-deploy/prune.cjs" --auto 2 || echo "PRUNE DID NOT FINISH; THE DEPLOY STANDS"
 }
 has_python() { command -v python3 >/dev/null 2>&1; }
 # sel stop|start: what Stop App / Start App do in cPanel's Setup Node.js App, judged by the selector's own answer.

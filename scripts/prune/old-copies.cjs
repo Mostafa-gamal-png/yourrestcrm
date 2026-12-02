@@ -126,11 +126,12 @@ function prune({home, list, now = Date.now(), node = process.execPath}) {
 }
 
 // The kinds an update leaves in the home folder: its activation folder (the day's backup and the checkpoint), its unpacked package and the
-// package uploaded. The names of the app, the data, the backups and the daily index match none of them.
+// package uploaded (Yourrest-CRM-Update-...zip; the older packages uploaded by hand, such as Yourrest-CRM-Rebuild.zip, are not touched).
+// The names of the app, the data, the backups and the daily index match none of them (tried on every name the account held on 2026-11-19).
 const KINDS = [
   ['activation', /^yourrest-(?:[a-z0-9-]+-)?activation-\d{8}(?:-[A-Za-z0-9]+)?$/],
   ['stage', /^yourrest-crm-[a-z0-9-]+-\d{8}$/],
-  ['package', /^Yourrest-CRM-[A-Za-z0-9._-]{1,120}\.zip$/]
+  ['package', /^Yourrest-CRM-Update-[A-Za-z0-9._-]{1,110}\.zip$/]
 ];
 /** The automatic cleanup: of each kind the `keep` newest stay; every other one is checked as a named one is and removed, or kept with the
  *  reason when it may not go yet (recent, holding the newest daily copy, used by a link, named by cron). Nothing running and last night's

@@ -162,6 +162,21 @@ const exists = (home, name) => fs.existsSync(path.join(home, name));
   eq(autoPrune({home, now}).plan, [], 'again: nothing more to remove');
 }
 {
+  // the names the hosting account really held (the read-only inventory of 2026-11-19): only an update's three kinds are ever looked at;
+  // the packages uploaded by hand, the helpers, the logs, the nightly backups' names and a folder named like a branch never are
+  const home = account(), others = ['Yourrest-CRM-Rebuild.zip', 'Yourrest-CRM-Followups-Update.zip', 'Yourrest-CRM-Maps-Fix.zip', 'yourrest-503.py', 'yourrest-backup.log',
+    'yourrest-activate-update-phones.cjs', 'yourrest-crm-test-fix-refactor-gij0b9', 'yourrest-backup-20261119T011545875Z-7c2656d5-8110-4983-8033-e99b432d0aab', 'yourrest-crm-android.apk'];
+  for (const name of others) { if (/\.(zip|py|log|cjs|apk)$/.test(name)) write(path.join(home, name), 30); else write(path.join(home, name, 'x'), 30); age(path.join(home, name), daysAgo(30)); }
+  for (const name of ['yourrest-activation-20261007-AMTAs2', 'yourrest-update-tablet-activation-20261101-qdz2D8', 'yourrest-crm-update-tablet2-20261101', 'Yourrest-CRM-Update-Tablet2-20261101.zip']) {
+    if (name.endsWith('.zip')) write(path.join(home, name), 30); else write(path.join(home, name, 'x'), 30); age(path.join(home, name), daysAgo(31));
+  }
+  const report = autoPrune({home, now, dryRun: true}), seen = new Set([...report.kept, ...report.skipped.map(item => item.name), ...report.plan.map(item => item.name)]);
+  eq(others.filter(name => seen.has(name)), [], 'none of the other names on the account is kept, skipped or removed: they are never looked at');
+  ok(['yourrest-activation-20261007-AMTAs2', 'yourrest-update-tablet-activation-20261101-qdz2D8', 'yourrest-crm-update-tablet2-20261101', 'Yourrest-CRM-Update-Tablet2-20261101.zip'].every(name => seen.has(name)), 'the real update names are recognised: the oldest activation (no update name), a second one of a day, an unpacked package, an uploaded one');
+  ok(['yourrest-activation-20261007-AMTAs2', 'yourrest-update-tablet-activation-20261101-qdz2D8'].every(name => report.plan.some(item => item.name === name)), 'and the two old activation folders, beyond the two newest, would go');
+  ok(others.every(name => exists(home, name)), 'and nothing was removed by the dry run');
+}
+{
   // nothing beyond the newest two: no candidate, no backup asked for; candidates without last night's backup: nothing removed
   const home = account();
   fs.rmSync(path.join(home, 'yourrest-crm-backups', 'status.json'));
