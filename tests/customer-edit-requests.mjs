@@ -316,6 +316,16 @@ user(null);eq((await edits.GET(new Request('https://test.invalid/api/customer-ed
 eq((await crm.POST(request({action:'customer-edit',decision:'cancel',id:rid}))).status,401,'a decision without a session: 401');
 eq((await crm.POST(request({action:'customer-edit',decision:'cancel',id:rid},'https://evil.invalid'))).status,403,'another origin: 403');
 user('rep');eq((await edits.GET(new Request('https://test.invalid/api/customer-edits?customerId='))).status,400,'an empty customer: 400');
+// ---- A move request (2026-12-02): whom the sales manager may choose for a customer moved into a region its representative does not cover.
+{
+ const pick=(id,role,region,extra={})=>({id,userId:'u-'+id,email:id+'@yourrest.org',name:'اسم '+id,role,branch:'Main',regionScope:region,active:1,target:0,...extra});
+ const team=[pick('ra','rep','central'),pick('rb','rep','eastern'),pick('rc','rep','all'),pick('rd','rep','central',{branch:'Jeddah'}),pick('re','rep','central',{active:0}),pick('mk','marketing','central,eastern'),pick('sv','supervisor','central'),pick('cs','customer_service','central'),pick('mg','manager','all')];
+ eq(rules.moveAssigneeChoices(team,{branch:'Main'},'الوسطى').map(m=>m.id).sort(),['mk','ra','rc','sv'],'who covers the region, of the branch, active, and works customers (not customer service, not the sales manager)');
+ eq(rules.moveAssigneeChoices(team,{branch:'Main'},'الوسطى',[{id:'ra'},{id:'rb'}]).map(m=>m.id),['ra'],'only within the approver\'s reach');
+ eq(rules.moveAssigneeChoices(team,{branch:'Main'},'خارج المملكة').map(m=>m.id),['rc'],'abroad: only an every-region account until it is ticked');
+ eq(rules.moveAssigneeChoices(team,{branch:'Jeddah'},'الوسطى').map(m=>m.id),['rd'],'another branch: its own');
+ eq(rules.moveAssigneeChoices(team,{branch:'Main'},'الوسطى').find(m=>m.id==='ra'),{id:'ra',name:'اسم ra'},'each a name and an id, sorted by name');
+}
 for(const who of ['owner','mgr','sup','rep','cs','csm'])eq(Array.isArray((await list(who)).requests),true,who+' reads a list');
 eq(sql.prepare('PRAGMA foreign_key_check').all(),[],'foreign keys hold');
 console.log(JSON.stringify({ok:true,checks,scope:'customer edit requests: the rules, every role, the two steps, cancel, reject with a reason, locked fields, a repeated send, stale, atomic approval, rights, offline, a deleted customer',realSqlite:true,productionDataUsed:false}));

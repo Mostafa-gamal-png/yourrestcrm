@@ -119,6 +119,45 @@ try {
   eq(await stored('cr'), before, 'never the representative or the branch with the region');
   eq((await send('mktc', await edit('cr', {region: 'الشرقية', city: 'الخبر'}))).pendingApproval, undefined, 'and back: direct');
   eq([(await stored('cr')).data.region, (await waiting('cr')).length], ['الشرقية', 0], 'back in its region, nothing waiting');
+  // A region the customer's representative does not cover (2026-12-02): refused as before, saying a move request may be sent; sent, it waits
+  // for the sales manager, who chooses a representative who covers it, and the region and the representative change in one save.
+  await insert('cmv', 'rep1', {}); await insert('cmv2', 'rep1', {});
+  const moveTo = {region: 'الوسطى', city: 'الرياض'};
+  refused = await send('mktc', await edit('cmv', moveTo), 400);
+  eq([refused.error, refused.moveRequest], ['منطقة العميل لا تطابق صلاحية المندوب المسؤول', true], 'refused, offering a move request');
+  eq((await send('mkt', await edit('cmv', moveTo), 403)).moveRequest, undefined, 'a region outside the officer\'s own: no offer');
+  eq((await send('mktc', {...await edit('cmv', {city: 'الخبر'}), moveRequest: true})).pendingApproval, undefined, 'the flag on an edit that needs no move: saved directly as before');
+  before = await stored('cmv');
+  let move = await send('mktc', {...await edit('cmv', moveTo), moveRequest: true});
+  eq([move.pendingApproval, move.approvalStage, await stored('cmv')], [true, 'sales_manager', before], 'sent: it waits for the sales manager (not the supervisor), nothing changed');
+  eq((await send('sup', {action: 'customer-edit', decision: 'approve', id: move.requestId}, 403)).error, 'الموافقة على تعديل بيانات العميل متاحة لمدير المبيعات.', 'the supervisor cannot decide it');
+  const mgrView = (await (await session.mgr('/api/customer-edits')).json()).requests.find(request => request.id === move.requestId);
+  eq([mgrView?.reassign, mgrView?.canDecide, mgrView?.assigneeChoices?.map(choice => choice.id).sort(), mgrView?.changes.map(change => change.field).sort()], [true, true, ['mktc', 'sup', 'sup2'], ['city', 'region']], 'the sales manager reads a move request with whom they may choose: who covers the region in the branch (the two supervisors see every region)');
+  const mineView = (await (await session.mktc('/api/customer-edits')).json()).requests.find(request => request.id === move.requestId);
+  eq([mineView?.reassign, mineView?.assigneeChoices, mineView?.canCancel], [true, undefined, true], 'the sender reads it as a move request, without the choices');
+  eq((await send('mgr', {action: 'customer-edit', decision: 'approve', id: move.requestId}, 400)).error, 'اختر المندوب الجديد الذي يغطي منطقة العميل.', 'approved without a representative: refused');
+  for (const wrong of ['rep2', 'mktj', 'cs', 'nobody']) eq((await send('mgr', {action: 'customer-edit', decision: 'approve', id: move.requestId, assignedTo: wrong}, 400)).error, 'المندوب المختار لا يغطي منطقة العميل أو ليس من فرعه.', wrong + ': refused');
+  eq([await stored('cmv'), (await waiting('cmv')).length], [before, 1], 'still waiting, nothing changed');
+  eq((await send('mgr', {action: 'customer-edit', decision: 'approve', id: move.requestId, assignedTo: 'mktc'})).ok, true, 'approved with a representative who covers it');
+  after = await stored('cmv');
+  eq([after.data.region, after.data.city, after.assigned_to, after.branch, after.version, (await waiting('cmv')).length], ['الوسطى', 'الرياض', 'mktc', 'الرئيسي', before.version + 1, 0], 'the region and the representative changed in one save');
+  eq((await (await session.mktc('/api/customer-edits')).json()).requests.find(request => request.id === move.requestId)?.assigneeName, 'مسؤول تسويق المنطقتين', 'the sender reads whom it went to');
+  // Only a move request takes a representative; a rejection and a cancellation end it as any request.
+  move = await send('mktc', {...await edit('cmv2', moveTo), moveRequest: true});
+  eq((await send('mgr', {action: 'customer-edit', decision: 'reject', id: move.requestId, note: 'المصنع ما زال في الدمام'})).status, 'rejected', 'rejected with a reason');
+  eq((await stored('cmv2')).data.region, 'الشرقية', 'nothing changed');
+  move = await send('mktc', {...await edit('cmv2', moveTo), moveRequest: true});
+  eq((await send('mktc', {action: 'customer-edit', decision: 'cancel', id: move.requestId})).status, 'cancelled', 'cancelled by its sender');
+  const plain = await send('rep1', await edit('c1', {phone: '0599999999'}));
+  eq((await send('sup', {action: 'customer-edit', decision: 'approve', id: plain.requestId, assignedTo: 'rep1'}, 400)).error, 'هذا الطلب لا يغيّر المندوب المسؤول.', 'any other request takes no representative');
+  await send('rep1', {action: 'customer-edit', decision: 'cancel', id: plain.requestId});
+  // The representative given the region meanwhile: approved keeping them.
+  move = await send('mktc', {...await edit('cmv2', moveTo), moveRequest: true});
+  await app.db.prepare("UPDATE crm_members SET region_scope='central,eastern' WHERE id='rep1'").run();
+  eq((await send('mgr', {action: 'customer-edit', decision: 'approve', id: move.requestId})).ok, true, 'the representative covers it by now: approved without choosing');
+  eq([(await stored('cmv2')).data.region, (await stored('cmv2')).assigned_to], ['الوسطى', 'rep1'], 'moved, the representative kept');
+  await app.db.prepare("UPDATE crm_members SET region_scope='eastern' WHERE id='rep1'").run();
+  session.rep1 = app.as(await app.login('rep1'));
   await send('mkt', await edit('cw', {city: 'جدة'}), 404);
   await send('mkt', await edit('c2', {assignedTo: 'mkt'}), 403);
   await send('mkt', await edit('c2', {branch: 'جدة'}), 403);

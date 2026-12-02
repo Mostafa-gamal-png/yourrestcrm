@@ -202,7 +202,7 @@ async function saveRecord(c:Awaited<ReturnType<typeof context>>,body:Record<stri
  // it keeps its customer, its representative and branch, its ERP marker and number; it is never created here.
  const erpQuote=kind==='quote'&&!!old?.data?._erp&&parent?.kind==='customer';
  if(kind!=='customer'&&!erpQuote&&(!parent||(kind==='activity'?!['customer','opportunity'].includes(parent.kind):kind==='opportunity'?!['customer','factory'].includes(parent.kind):parent.kind!==expected[kind])))throw new CRMError('حدد السجل المرتبط أولًا');
- let assignedTo=erpQuote?old!.assignedTo:parent?.assignedTo||c.me.id,branch=erpQuote?old!.branch:parent?.branch||c.me.branch,customerRoutingChanged=false;
+ let assignedTo=erpQuote?old!.assignedTo:parent?.assignedTo||c.me.id,branch=erpQuote?old!.branch:parent?.branch||c.me.branch,customerRoutingChanged=false,moveRequest=false;
  let takenCodeKey='';
  if(kind==='customer'){
   if(old&&activeServiceCase(old.id,c)&&(data.assignedTo!==old.assignedTo||data.branch!==old.branch||data.region!==(old.data.region||'')))throw new CRMError('تغيير مسؤول العميل يتم من تكليف خدمة العملاء أثناء وجود طلب مفتوح',403);
@@ -235,7 +235,15 @@ async function saveRecord(c:Awaited<ReturnType<typeof context>>,body:Record<stri
   if(customerRoutingChanged){
    const routing=schemas.customer.pick({assignedTo:true,branch:true}).safeParse(data);if(!routing.success)throw new CRMError(routing.error.issues.map(x=>x.message).join(' • '));
    if(!c.members.find(m=>m.id===data.assignedTo&&m.active&&(['admin','manager','supervisor'].includes(m.role)||isFieldRole(m.role)||old?.assignedTo===m.id||serviceCustomerCreate&&m.id===c.me.id)))throw new CRMError('حدد المندوب المسؤول');
-   const member=c.members.find(m=>m.id===data.assignedTo)!;if(!memberCanAccessRegion(member,data.region))throw new CRMError('منطقة العميل لا تطابق صلاحية المندوب المسؤول',400);if(regionScope(c.me)!=='all'&&!c.regionalMembers.some(m=>m.id===member.id))throw new CRMError('المندوب خارج نطاق منطقتك',403);if(!['admin','manager'].includes(member.role)&&member.branch!==data.branch)throw new CRMError('فرع يورست المسؤول عن المصنع يجب أن يطابق فرع المندوب');
+   const member=c.members.find(m=>m.id===data.assignedTo)!;
+   // A marketing officer's change of region that the customer's representative does not cover (the owner, 2026-12-02): refused as before,
+   // saying a move request may be sent (extra.moveRequest); sent with `moveRequest`, it goes to the sales manager, whose approval chooses a
+   // representative who covers it (lib/customer-edit-requests-server.ts). Never for anyone else, never inside an approval.
+   if(!memberCanAccessRegion(member,data.region)){
+    const mayMove=!!old&&body.action==='save'&&!approval&&isMarketingRole(c.me.role)&&data.assignedTo===old.assignedTo&&data.branch===old.branch&&data.region!==(old.data.region||'');
+    if(!mayMove||body.moveRequest!==true)throw new CRMError('منطقة العميل لا تطابق صلاحية المندوب المسؤول',400,mayMove?{moveRequest:true}:undefined);
+    moveRequest=true;
+   }if(regionScope(c.me)!=='all'&&!c.regionalMembers.some(m=>m.id===member.id))throw new CRMError('المندوب خارج نطاق منطقتك',403);if(!['admin','manager'].includes(member.role)&&member.branch!==data.branch)throw new CRMError('فرع يورست المسؤول عن المصنع يجب أن يطابق فرع المندوب');
   }
   assignedTo=data.assignedTo;branch=data.branch;
   // The classifications (lib/customer-classification.ts, the owner, 2026-11-18, as he corrected them the same day). The retired three
@@ -301,7 +309,7 @@ async function saveRecord(c:Awaited<ReturnType<typeof context>>,body:Record<stri
  // «طلبات تعديل بيانات العميل» (the owner, 2026-11-15): a representative's, a supervisor's or customer service's correction of a customer
  // has passed every check of a direct edit as that member; only the write waits, as a request (lib/customer-edit-requests-server.ts),
  // gated by this same commit guard. The administrator and the sales manager write directly, and approve requests (approval).
- if(kind==='customer'&&old&&body.action==='save'&&!approval&&!capacityDirect&&(proposesCustomerEdit(c.me.role)||marketingWaits))return await proposeCustomerEdit(c,{old,data,key:body.editKey,permission,now});
+ if(kind==='customer'&&old&&body.action==='save'&&!approval&&!capacityDirect&&(proposesCustomerEdit(c.me.role)||marketingWaits||moveRequest))return await proposeCustomerEdit(c,{old,data,key:body.editKey,permission,now,reassign:moveRequest});
  if(approval){if(kind!=='customer'||!old)throw new CRMError('عملية غير صحيحة');permission.sql+=' AND '+approval.guard.sql;permission.args.push(...approval.guard.args);}
  // ERP source references may belong to several factories. The immutable CRM
  // number is allocated by the database; ambiguous ERP identities require review.

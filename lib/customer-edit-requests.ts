@@ -1,6 +1,7 @@
 import type {Member} from './crm';
 import {CLASSIFICATION_CHOICE_FIELDS,CLASSIFICATION_TEXT} from './customer-classification';
 import {isFieldRole,isMarketingRole} from './roles';
+import {memberCanAccessRegion} from './regions';
 import {CAPACITY_TEXT} from './customer-capacity';
 import {contactsText,contactTitleLabel,type CustomerContact} from './customer-contacts';
 
@@ -52,13 +53,18 @@ export type CustomerEditStatus='pending'|'approved'|'rejected'|'cancelled';
 export type CustomerEditChange={field:CustomerEditField;before:string;after:string};
 export type CustomerEditValues=Record<string,unknown>;
 /** What a request row (crm_audit, action REQUEST_ACTION) holds in its detail. */
-export type CustomerEditHeld={v:1;requestedBy:string;key:string;customerId:string;customerName:string;stage:CustomerEditStage;fields:CustomerEditField[];values:CustomerEditValues;base:Record<string,string>;baseVersion:number;fingerprint:string};
+/** reassign (2026-12-02): a marketing officer's change of region that the customer's representative does not cover, sent to the sales manager,
+ *  whose approval chooses a representative who covers it (moveAssigneeChoices). */
+export type CustomerEditHeld={v:1;requestedBy:string;key:string;customerId:string;customerName:string;stage:CustomerEditStage;fields:CustomerEditField[];values:CustomerEditValues;base:Record<string,string>;baseVersion:number;fingerprint:string;reassign?:true};
 /** One request as GET /api/customer-edits gives it to a reader. */
 export type CustomerEditRequest={
  id:string;customerId:string;customerName:string;requestedBy:string;requestedByName:string;createdAt:string;
  status:CustomerEditStatus;stage:CustomerEditStage|null;supervisorName:string|null;supervisorAt:string|null;
  decidedByName:string|null;decidedAt:string|null;note:string;stale:boolean;changes:CustomerEditChange[];
- mine:boolean;canDecide:boolean;canCancel:boolean
+ mine:boolean;canDecide:boolean;canCancel:boolean;
+ /** A move request (CustomerEditHeld.reassign): whom the approver may choose (only for whoever decides it now), and, once approved, whom
+  *  they chose (null when the representative already covered the region by then and was kept). */
+ reassign?:boolean;assigneeChoices?:{id:string;name:string}[];assigneeName?:string|null
 };
 export type CustomerEditList={me:string;waiting:number;requests:CustomerEditRequest[]};
 
@@ -71,6 +77,15 @@ export const proposesCustomerEdit=(role:string)=>['rep','supervisor','customer_s
  *  regions, and covered by the customer's representative (app/api/crm/route.ts; the officer never reassigns). */
 export function marketingCorrectionWaits(me:Pick<Member,'role'|'branch'>,customer:{branch:string}){
  return isMarketingRole(me.role)&&customer.branch!==me.branch;
+}
+/** Whom the sales manager may give a customer moved into a region its representative does not cover (the owner, 2026-12-02): the same rule
+ *  the save keeps (app/api/crm/route.ts): an active member who covers the region, of the customer's branch (the administrator and the sales
+ *  manager of any branch), here among those who work customers (representatives, marketing officers, supervisors), within `reach` (the
+ *  approver's regional members). The save stays the authority. */
+export function moveAssigneeChoices(members:readonly Member[],customer:{branch:string},region:unknown,reach?:readonly Pick<Member,'id'>[]){
+ const within=reach?new Set(reach.map(member=>member.id)):null;
+ return members.filter(member=>!!member.active&&(isFieldRole(member.role)||member.role==='supervisor')&&memberCanAccessRegion(member,region)&&member.branch===customer.branch&&(!within||within.has(member.id)))
+  .map(member=>({id:member.id,name:member.name})).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
 }
 
 type Who=Pick<Member,'id'|'role'|'active'|'supervisorId'>;

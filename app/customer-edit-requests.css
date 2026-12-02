@@ -47,3 +47,8 @@
  .cer-actions .btn{min-height:44px;flex:1 1 auto;justify-content:center}
  .cer-customer{min-height:44px}
 }
+
+/* A move request (2026-12-02): the sales manager chooses the representative who covers the new region. */
+.cer-assignee{display:grid;gap:4px;min-width:0;margin-block:6px}
+.cer-assignee select{width:100%;min-height:44px;max-width:100%}
+.cer-move{font-weight:600}

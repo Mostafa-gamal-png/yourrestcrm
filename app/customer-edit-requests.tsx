@@ -71,15 +71,17 @@ export function CustomerEditChanges({changes,before,after}:{changes:readonly Cus
 
 function RequestItem({request,showCustomer,offline,onOpenCustomer,onChanged}:{request:CustomerEditRequest;showCustomer:boolean;offline:boolean;onOpenCustomer?:(customerId:string)=>void;onChanged?:()=>void}){
  const {language}=useLanguage(),say=(ar:string,en:string)=>selectText(language,ar,en);
- const [busy,setBusy]=useState(''),[error,setError]=useState(''),[rejecting,setRejecting]=useState(false),[note,setNote]=useState('');
+ const [busy,setBusy]=useState(''),[error,setError]=useState(''),[rejecting,setRejecting]=useState(false),[note,setNote]=useState(''),[assignee,setAssignee]=useState('');
  const [statusAr,statusEn]=customerEditStatusText(request),decides=request.canDecide,reason=rejectReason(note);
+ // A move request (2026-12-02): whoever approves it chooses the representative who covers the new region.
+ const choices=decides?request.assigneeChoices:undefined,choosing=!!choices;
  const send=async(decision:'approve'|'reject'|'cancel')=>{
   if(busy)return;
   if(offline){setError(say('لا يوجد اتصال. أعد المحاولة عند عودة الاتصال.','You are offline. Try again once you are back online.'));return;}
   if(decision==='reject'&&!reason.ok){setError(t(reason.error));return;}
   setBusy(decision);setError('');
   try{
-   const answer=await submitJson<{ok:true;status?:string;stage?:string}>('/api/crm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'customer-edit',decision,id:request.id,...(decision==='reject'?{note:reason.ok?reason.note:''}:{})})},{language,timeout:25000});
+   const answer=await submitJson<{ok:true;status?:string;stage?:string}>('/api/crm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'customer-edit',decision,id:request.id,...(decision==='reject'?{note:reason.ok?reason.note:''}:{}),...(decision==='approve'&&choosing&&assignee?{assignedTo:assignee}:{})})},{language,timeout:25000});
    toast.success(decision==='cancel'?say('أُلغي طلب التعديل','The edit request was cancelled'):decision==='reject'?say('رُفض طلب التعديل','The edit request was rejected'):answer.status==='approved'?say('تمت الموافقة وطُبّق التعديل على العميل','Approved: the edit now applies to the customer'):say('تمت موافقتك، وأُرسل الطلب إلى مدير المبيعات','Approved: the request now goes to the sales manager'));
    setRejecting(false);setNote('');announceCustomerEdits();onChanged?.();
   }catch(e){setError(errorText(e,say('تعذر الحفظ. حاول مرة أخرى.','Could not save. Try again.')));}
@@ -93,7 +95,9 @@ function RequestItem({request,showCustomer,offline,onOpenCustomer,onChanged}:{re
   </div>
   <p className="cer-meta">{request.mine?say('طلبك','Your request'):<>{say('أرسله','Sent by')} <bdi>{request.requestedByName}</bdi></>} · <time dateTime={request.createdAt} dir="auto">{stamp(request.createdAt,language)}</time></p>
   {request.supervisorName&&<p className="cer-meta" data-customer-edit-supervisor>{say('وافق المشرف','Approved by the supervisor')}: <bdi>{request.supervisorName}</bdi></p>}
+  {request.reassign&&<p className="cer-meta cer-move" data-customer-edit-move>{say('طلب نقل: منطقة العميل الجديدة لا يغطيها مندوبه الحالي، ويختار مدير المبيعات مندوبًا يغطيها.','Move request: the customer\'s current representative does not cover the new region; the sales manager chooses one who does.')}</p>}
   <CustomerEditChanges changes={request.changes} before={['الحالي','Current']} after={['المطلوب','Requested']}/>
+  {request.status==='approved'&&request.assigneeName&&<p className="cer-meta" data-customer-edit-assignee>{say('المندوب الجديد','New representative')}: <bdi>{request.assigneeName}</bdi></p>}
   {request.stale&&<p className="cer-alert" role="status" data-customer-edit-stale><AlertCircle size={15} aria-hidden/>{decides?say('تغيرت البيانات نفسها بعد إرسال الطلب، فلا يمكن اعتماده. ارفضه ليعيد صاحبه إرساله على البيانات الحالية.','The same details changed after the request was sent, so it cannot be approved. Reject it so its sender can resend it on the current details.'):say('تغيرت البيانات نفسها بعد إرسال الطلب. ألغِه وأرسله من جديد على البيانات الحالية.','The same details changed after the request was sent. Cancel it and send it again on the current details.')}</p>}
   {request.status==='rejected'&&<p className="cer-reason" data-customer-edit-reason><strong>{say('سبب الرفض','Reason for rejection')}{request.decidedByName?<> (<bdi>{request.decidedByName}</bdi>)</>:''}:</strong> <bdi dir="auto">{request.note}</bdi></p>}
   {request.status!=='pending'&&request.status!=='rejected'&&request.decidedByName&&<p className="cer-meta">{request.status==='approved'?say('وافق','Approved by'):say('ألغاه','Cancelled by')} <bdi>{request.decidedByName}</bdi> · <time dateTime={request.decidedAt||''} dir="auto">{stamp(request.decidedAt,language)}</time></p>}
@@ -101,10 +105,13 @@ function RequestItem({request,showCustomer,offline,onOpenCustomer,onChanged}:{re
   {decides&&(rejecting?<div className="cer-reject">
    <VoiceField label={say('سبب الرفض','Reason for rejection')} marked multiline rows={2} value={note} onChange={setNote} disabled={!!busy} contextKey={'customer-edit:'+request.id} inputProps={{maxLength:REJECT_REASON_MAX,placeholder:say('اكتب سبب الرفض ليقرأه صاحب الطلب','Write the reason the sender will read'),'aria-label':say('سبب الرفض','Reason for rejection')}}/>
    <div className="cer-actions"><button type="button" className="btn primary small" disabled={!!busy||!reason.ok} onClick={()=>{void send('reject');}} data-customer-edit-confirm-reject>{busy==='reject'?<Loader2 size={15} className="spin" aria-hidden/>:<X size={15} aria-hidden/>}{say('تأكيد الرفض','Confirm rejection')}</button><button type="button" className="btn subtle small" disabled={!!busy} onClick={()=>{setRejecting(false);setError('');}}>{say('رجوع','Back')}</button></div>
-  </div>:<div className="cer-actions">
-   <button type="button" className="btn primary small" disabled={!!busy||request.stale} onClick={()=>{void send('approve');}} data-customer-edit-approve>{busy==='approve'?<Loader2 size={15} className="spin" aria-hidden/>:<Check size={15} aria-hidden/>}{say('موافقة','Approve')}</button>
+  </div>:<>{choosing&&(choices.length?<label className="field cer-assignee" data-customer-edit-assignee-choice><span>{say('المندوب الجديد','New representative')} *</span>
+    <select value={assignee} disabled={!!busy} onChange={event=>{setAssignee(event.target.value);setError('');}}><option value="">{say('اختر مندوبًا يغطي المنطقة الجديدة','Choose a representative who covers the new region')}</option>{choices.map(choice=><option key={choice.id} value={choice.id}>{choice.name}</option>)}</select></label>
+   :<p className="cer-alert" role="status" data-customer-edit-no-assignee><AlertCircle size={15} aria-hidden/>{say('لا يوجد في فرع العميل مندوب يغطي المنطقة الجديدة. أضفها لأحد المناديب من شاشة المستخدمين، أو ارفض الطلب بسبب.','No representative of the customer\'s branch covers the new region. Add it to a representative in the users screen, or reject the request with a reason.')}</p>)}
+   <div className="cer-actions">
+   <button type="button" className="btn primary small" disabled={!!busy||request.stale||choosing&&!assignee} onClick={()=>{void send('approve');}} data-customer-edit-approve>{busy==='approve'?<Loader2 size={15} className="spin" aria-hidden/>:<Check size={15} aria-hidden/>}{say('موافقة','Approve')}</button>
    <button type="button" className="btn subtle small" disabled={!!busy} onClick={()=>{setRejecting(true);setError('');}} data-customer-edit-reject>{say('رفض','Reject')}</button>
-  </div>)}
+  </div></>)}
   {request.canCancel&&!decides&&<div className="cer-actions"><button type="button" className="btn subtle small" disabled={!!busy} onClick={()=>{void send('cancel');}} data-customer-edit-cancel>{busy==='cancel'?<Loader2 size={15} className="spin" aria-hidden/>:<Undo2 size={15} aria-hidden/>}{say('إلغاء الطلب','Cancel request')}</button></div>}
  </li>;
 }

@@ -4,7 +4,7 @@ import {can} from './permissions';
 import {memberCanAccessRegion} from './regions';
 import type {Row} from './crm';
 import {FIELD_ROLES_SQL} from './roles';
-import {CUSTOMER_EDITS_RECENT_DAYS,CUSTOMER_EDIT_FIELDS,CUSTOMER_EDIT_HISTORY,DIRECT_EDIT,CAPACITY_EDIT,type CustomerEditChange,activeSupervisorOf,applyCustomerEdit,customerEditChanges,customerEditFingerprint,customerEditProposal,directCustomerEditRole,firstStage,liveStage,rejectReason,staleFields,type CustomerEditField,type CustomerEditHeld,type CustomerEditList,type CustomerEditRequest,type CustomerEditStage,type CustomerEditStatus} from './customer-edit-requests';
+import {moveAssigneeChoices,CUSTOMER_EDITS_RECENT_DAYS,CUSTOMER_EDIT_FIELDS,CUSTOMER_EDIT_HISTORY,DIRECT_EDIT,CAPACITY_EDIT,type CustomerEditChange,activeSupervisorOf,applyCustomerEdit,customerEditChanges,customerEditFingerprint,customerEditProposal,directCustomerEditRole,firstStage,liveStage,rejectReason,staleFields,type CustomerEditField,type CustomerEditHeld,type CustomerEditList,type CustomerEditRequest,type CustomerEditStage,type CustomerEditStatus} from './customer-edit-requests';
 
 /** Server side of «طلبات تعديل بيانات العميل» (lib/customer-edit-requests.ts). Everything is kept in crm_audit, append-only, as
  *  «المحذوفات» keeps its deletions and restorations (no migration):
@@ -47,7 +47,10 @@ export const CUSTOMER_EDIT_TEXT={
  supervisorOnly:'الموافقة على هذا الطلب متاحة لمشرف المندوب.',
  managerOnly:'الموافقة على تعديل بيانات العميل متاحة لمدير المبيعات.',
  outside:'السجل خارج نطاق صلاحيتك',
- stale:'تغيرت البيانات نفسها بعد إرسال الطلب. ارفض الطلب ليعيد صاحبه إرساله على البيانات الحالية.'
+ stale:'تغيرت البيانات نفسها بعد إرسال الطلب. ارفض الطلب ليعيد صاحبه إرساله على البيانات الحالية.',
+ chooseAssignee:'اختر المندوب الجديد الذي يغطي منطقة العميل.',
+ assigneeRefused:'المندوب المختار لا يغطي منطقة العميل أو ليس من فرعه.',
+ assigneeNotAsked:'هذا الطلب لا يغيّر المندوب المسؤول.'
 } as const;
 
 const textOf=(value:unknown)=>typeof value==='string'?value:'';
@@ -64,12 +67,15 @@ export function parseHeld(detail:unknown):CustomerEditHeld|null{
  *  check a direct edit of the same customer passes as that member (the record and its version, the «تعديل» cell, the routing and region
  *  rules, the ERP code, the place, the schema): only the write waits. `data` is what the save would store; `permission` the direct
  *  edit's own commit guard (the member as they are, the customer at the version they read, their team), which gates the request too. */
-export async function proposeCustomerEdit(c:Context,{old,data,key,permission,now}:{old:Row;data:Record<string,unknown>;key:unknown;permission:Guard;now:string}){
+export async function proposeCustomerEdit(c:Context,{old,data,key,permission,now,reassign=false}:{old:Row;data:Record<string,unknown>;key:unknown;permission:Guard;now:string;reassign?:boolean}){
  const {fields,values,base}=customerEditProposal(old.data,data);
  if(!fields.length)throw new CRMError(CUSTOMER_EDIT_TEXT.nothing,400);
  const requestKey=typeof key==='string'&&z.string().uuid().safeParse(key).success?key.toLowerCase():crypto.randomUUID();
- const id=requestRowId(c.me.id,requestKey),stage=firstStage(c.me.id,c.members),fingerprint=customerEditFingerprint(old.id,fields,values);
- const held:CustomerEditHeld={v:1,requestedBy:c.me.id,key:requestKey,customerId:old.id,customerName:textOf(old.data.name),stage,fields,values,base,baseVersion:old.version,fingerprint};
+ // A move request (reassign, 2026-12-02) of the officer's own branch's customer goes straight to the sales manager, who alone reassigns;
+ // another branch's still passes their supervisor first, as their other corrections of it do.
+ const stage=reassign&&old.branch===c.me.branch?'sales_manager':firstStage(c.me.id,c.members);
+ const id=requestRowId(c.me.id,requestKey),fingerprint=customerEditFingerprint(old.id,fields,values);
+ const held:CustomerEditHeld={v:1,requestedBy:c.me.id,key:requestKey,customerId:old.id,customerName:textOf(old.data.name),stage,fields,values,base,baseVersion:old.version,fingerprint,...(reassign?{reassign:true as const}:{})};
  // A batch of one, as every write of /api/crm commits (a transaction).
  const [saved]=await c.db.batch([c.db.prepare(`INSERT INTO crm_audit(id,record_id,actor,action,detail,created_at) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM crm_audit WHERE id=?) AND NOT EXISTS (SELECT 1 FROM crm_audit q WHERE q.record_id=? AND q.action=? AND ${pendingSql('q')}) AND ${permission.sql}`)
   .bind(id,old.id,c.me.name,REQUEST,JSON.stringify(held),now,id,old.id,REQUEST,...permission.args)]);
@@ -100,7 +106,7 @@ type View={raw:RawRequest;held:CustomerEditHeld;customer:Row;status:CustomerEdit
 function viewOf(c:Context,raw:RawRequest,held:CustomerEditHeld,customer:Row):View{
  const status=statusOf(raw),atSupervisor=liveStage(held,!!raw.supervisorAt,c.members)==='supervisor';
  const stale=status==='pending'&&staleFields(held,customer.data).length>0;
- const decides=status==='pending'&&(atSupervisor?c.me.role==='supervisor'&&activeSupervisorOf(held.requestedBy,c.members)?.id===c.me.id:directCustomerEditRole(c.me.role)&&can(c.me,'customer','edit')&&memberCanAccessRegion(c.me,customer.data.region));
+ const decides=status==='pending'&&(atSupervisor?c.me.role==='supervisor'&&activeSupervisorOf(held.requestedBy,c.members)?.id===c.me.id:directCustomerEditRole(c.me.role)&&can(c.me,'customer','edit')&&memberCanAccessRegion(c.me,customer.data.region)&&(!held.reassign||memberCanAccessRegion(c.me,held.values.region)));
  return {raw,held,customer,status,atSupervisor,stale,canDecide:decides,canCancel:status==='pending'&&held.requestedBy===c.me.id};
 }
 function projectView(c:Context,view:View):CustomerEditRequest{
@@ -113,7 +119,10 @@ function projectView(c:Context,view:View):CustomerEditRequest{
   decidedByName:status==='pending'?null:nameOf(c,raw.decisionDetail,raw.decidedActor),decidedAt:raw.decidedAt||null,
   note:status==='rejected'?textOf(parseObject(raw.decisionDetail)?.note):'',stale:view.stale,
   changes:customerEditChanges(held,status==='pending'?customer.data:null),
-  mine:held.requestedBy===c.me.id,canDecide:view.canDecide,canCancel:view.canCancel
+  mine:held.requestedBy===c.me.id,canDecide:view.canDecide,canCancel:view.canCancel,
+  ...(held.reassign?{reassign:true,
+   ...(view.canDecide&&!view.atSupervisor?{assigneeChoices:moveAssigneeChoices(c.members,customer,held.values.region,c.regionalMembers)}:{}),
+   ...(status==='approved'?{assigneeName:(()=>{const chosen=textOf(parseObject(raw.decisionDetail)?.assignedTo);return chosen?c.members.find(member=>member.id===chosen)?.name||chosen:null;})()}:{})}:{})
  };
 }
 
@@ -143,7 +152,7 @@ export async function listCustomerEdits(c:Context,customerId:string|null):Promis
  return {me:c.me.id,waiting:requests.filter(request=>request.canDecide).length,requests};
 }
 
-const decisionInput=z.object({action:z.literal('customer-edit'),decision:z.enum(['approve','reject','cancel']),id:z.string().min(FIRST.length+1).max(300).startsWith(FIRST),note:z.unknown().optional()}).strict();
+const decisionInput=z.object({action:z.literal('customer-edit'),decision:z.enum(['approve','reject','cancel']),id:z.string().min(FIRST.length+1).max(300).startsWith(FIRST),note:z.unknown().optional(),assignedTo:z.string().min(1).max(200).optional()}).strict();
 /** What an approval adds to the ordinary customer save (app/api/crm/route.ts saveRecord), in its transaction. */
 export type CustomerEditApproval={requestId:string;guard:Guard;statements:(gate:string,gateArgs:(string|number)[],at:string)=>D1PreparedStatement[];refused:()=>Promise<never>};
 type Save=(body:Record<string,unknown>,approval:CustomerEditApproval)=>Promise<Response>;
@@ -158,6 +167,8 @@ export async function decideCustomerEdit(c:Context,body:Record<string,unknown>,s
  const raw=await loadRow(c.db,p.id),held=raw?parseHeld(raw.detail):null,customer=held?c.all.find(row=>row.id===held.customerId&&row.kind==='customer'):undefined;
  if(!raw||!held||!customer)throw new CRMError(CUSTOMER_EDIT_TEXT.missing,404);
  const view=viewOf(c,raw,held,customer);
+ // A representative is chosen only on approving a move request, at the sales manager's step (2026-12-02).
+ if(p.assignedTo!==undefined&&(p.decision!=='approve'||!held.reassign||view.atSupervisor))throw new CRMError(CUSTOMER_EDIT_TEXT.assigneeNotAsked,400);
  if(p.decision==='cancel'){if(held.requestedBy!==c.me.id)throw new CRMError(CUSTOMER_EDIT_TEXT.cancelOwn,403);}
  else if(view.atSupervisor){if(c.me.role!=='supervisor'||activeSupervisorOf(held.requestedBy,c.members)?.id!==c.me.id)throw new CRMError(directCustomerEditRole(c.me.role)?CUSTOMER_EDIT_TEXT.atSupervisor:CUSTOMER_EDIT_TEXT.supervisorOnly,403);}
  else{
@@ -189,11 +200,20 @@ export async function decideCustomerEdit(c:Context,body:Record<string,unknown>,s
  // Approval: the request's fields over the customer as it is now, through the ordinary save as the approver (every rule of a direct
  // edit applies again), the routing left as stored; its end is written in the same transaction, only while it still waits.
  const data=applyCustomerEdit(customer.data,held);delete data.assignedTo;delete data.branch;
+ // A move request (2026-12-02): the approver chooses a representative who covers the new region, unless the one it has covers it by now;
+ // the save checks the choice again as any reassignment. No other request takes a representative.
+ let assignedTo='';
+ if(held.reassign){
+  const current=c.members.find(member=>member.id===customer.assignedTo);
+  if(p.assignedTo){if(!moveAssigneeChoices(c.members,customer,data.region,c.regionalMembers).some(member=>member.id===p.assignedTo))throw new CRMError(CUSTOMER_EDIT_TEXT.assigneeRefused,400);assignedTo=p.assignedTo;}
+  else if(!current?.active||!memberCanAccessRegion(current,data.region))throw new CRMError(CUSTOMER_EDIT_TEXT.chooseAssignee,400);
+  if(assignedTo&&assignedTo!==customer.assignedTo){data.assignedTo=assignedTo;data.branch=customer.branch;}else assignedTo='';
+ }
  return save({action:'save',kind:'customer',id:customer.id,version:customer.version,data},{
   requestId:p.id,
   guard:{sql:waitingHere(` AND NOT ${awaitingSupervisorSql('q')}`),args:[p.id,REQUEST]},
   statements:(gate,gateArgs,at)=>[c.db.prepare(`INSERT INTO crm_audit(id,record_id,actor,action,detail,created_at) SELECT ?,?,?,?,?,? WHERE ${gate}`)
-   .bind(decisionRowId(p.id),customer.id,c.me.name,DECISION.approved,JSON.stringify({by:c.me.id,requestId:p.id,requestedBy:held.requestedBy,customerName,fields:held.fields,values:held.values}),at,...gateArgs)],
+   .bind(decisionRowId(p.id),customer.id,c.me.name,DECISION.approved,JSON.stringify({by:c.me.id,requestId:p.id,requestedBy:held.requestedBy,customerName,fields:held.fields,values:held.values,...(assignedTo?{assignedTo,assignedFrom:customer.assignedTo}:{})}),at,...gateArgs)],
   refused:async()=>{const again=await loadRow(c.db,p.id);throw new CRMError(again&&statusOf(again)!=='pending'?CUSTOMER_EDIT_TEXT.decided:CUSTOMER_EDIT_TEXT.concurrent,409);}
  });
 }
