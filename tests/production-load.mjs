@@ -17,8 +17,9 @@ import {sqliteDatabase} from '../portable/storage.mjs';
 
 // Synthetic capture times must stay inside company hours even when the local
 // workload is run at night. Real elapsed time/latency use performance.now().
-// Apply the same test-only offset to the fixture and spawned built server.
-const RealDate=Date,clockOffset=RealDate.parse(new RealDate().toISOString().slice(0,10)+'T09:00:00.000Z')-RealDate.now();
+// Apply the same test-only offset to the fixture and spawned built server. Friday is the company's weekly day off (lib/tracking-window.ts):
+// no tracking day opens, so a run on a Friday captures on the Saturday after (the date sweep of 2026-12-02 found it on 2027-01-01, a Friday).
+const RealDate=Date,noon=RealDate.parse(new RealDate().toISOString().slice(0,10)+'T09:00:00.000Z'),clockOffset=noon+(new RealDate(noon).getUTCDay()===5?86400000:0)-RealDate.now();
 globalThis.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[RealDate.now()+clockOffset]));}static now(){return RealDate.now()+clockOffset;}};
 process.on('exit',()=>{globalThis.Date=RealDate;});
 
