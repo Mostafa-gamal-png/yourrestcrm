@@ -10,7 +10,7 @@ import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
 
 const root = process.cwd(), require = createRequire(import.meta.url);
-const tool = path.join(root, 'scripts/prune/old-copies.cjs'), {prune} = require(tool);
+const tool = path.join(root, 'scripts/prune/old-copies.cjs'), {prune, autoPrune} = require(tool);
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'yr-prune-'));
 process.on('exit', () => fs.rmSync(temp, {recursive: true, force: true}));
 let checks = 0;
@@ -130,6 +130,54 @@ const exists = (home, name) => fs.existsSync(path.join(home, name));
   out = cli({remove: OLD.slice(0, 2), dryRun: false});
   ok(out.status === 0 && out.stdout.includes(`REMOVED ${OLD[0]} 1300`) && out.stdout.includes('PRUNE DONE: 2 REMOVED'), 'the real run');
   ok(!exists(home, OLD[0]) && !exists(home, OLD[1]) && exists(home, OLD[2]), 'it removed the two named, not the others');
+}
+
+// ---- the automatic cleanup after a deploy (the owner, 2026-12-02: «موافق على التنظيف»): the 2 newest of each kind stay; every other one
+// is checked as a named one is, removed, or kept with the reason; nothing of the app, the data or the backups is ever a candidate
+{
+  const home = account(), FAST = 'yourrest-update-fast-open-activation-20261029-d1ykA5', ANDROID = 'yourrest-update-android-1011-activation-20261031-hFZIvL';
+  write(path.join(home, 'yourrest-update-machines-activation-20261126-Ab3dE5', 'data', 'database.sqlite'), 600);
+  write(path.join(home, 'yourrest-update-phones-activation-20261125-Zz9yX8', 'data', 'database.sqlite'), 650);
+  write(path.join(home, 'yourrest-crm-update-phones-20261125', 'yourrest-activate-update-phones.cjs'), 40);
+  write(path.join(home, 'Yourrest-CRM-Update-Phones-20261125.zip'), 220);
+  write(path.join(home, 'Yourrest-CRM-Update-Old-20261001.zip'), 210);
+  age(path.join(home, 'yourrest-update-machines-activation-20261126-Ab3dE5'), daysAgo(5));
+  age(path.join(home, 'yourrest-update-phones-activation-20261125-Zz9yX8'), daysAgo(1));
+  age(path.join(home, 'yourrest-crm-update-phones-20261125'), daysAgo(6));
+  age(path.join(home, 'Yourrest-CRM-Update-Phones-20261125.zip'), daysAgo(6));
+  age(path.join(home, 'Yourrest-CRM-Update-Old-20261001.zip'), daysAgo(30));
+  age(path.join(home, ANDROID), daysAgo(0.5)); age(path.join(home, 'yourrest-crm-update-android-1011-20261031'), daysAgo(0.5));
+  const dry = autoPrune({home, now, dryRun: true});
+  eq(dry.kept.sort(), [ANDROID, 'yourrest-update-phones-activation-20261125-Zz9yX8', 'yourrest-crm-update-android-1011-20261031', OLD[2], OLD[3], 'Yourrest-CRM-Update-Phones-20261125.zip'].sort(), 'the two newest of each kind stay: activation folders, unpacked packages, uploaded packages');
+  eq(dry.skipped, [{name: FAST, reason: 'HOLDS_THE_NEWEST_DAILY_COPY'}], 'beyond them, the copy the newest daily index holds is kept, with the reason');
+  eq(dry.plan.map(item => item.name).sort(), [OLD[0], OLD[1], 'yourrest-update-machines-activation-20261126-Ab3dE5', 'yourrest-crm-update-phones-20261125', 'Yourrest-CRM-Update-Old-20261001.zip'].sort(), 'the rest of each kind would go');
+  ok(dry.plan.every(item => item.files > 0) && dry.wouldFreeFiles === dry.plan.reduce((n, item) => n + item.files, 0), 'with the files each holds (the account counts them)');
+  ok([...dry.plan.map(item => item.name), FAST].every(name => exists(home, name)), 'a dry run removes nothing');
+  // the index holds FAST: kept with the reason, as is one changed in the last 48 hours beyond the two newest
+  write(path.join(home, 'yourrest-update-recent-activation-20261030-Qq1wW2', 'x'), 5); age(path.join(home, 'yourrest-update-recent-activation-20261030-Qq1wW2'), daysAgo(1.5));
+  const real = autoPrune({home, now});
+  eq(real.skipped.sort((a, b) => a.name.localeCompare(b.name)), [{name: FAST, reason: 'HOLDS_THE_NEWEST_DAILY_COPY'}, {name: 'yourrest-update-recent-activation-20261030-Qq1wW2', reason: 'CHANGED_IN_THE_LAST_48_HOURS'}], 'kept with the reason: the newest daily copy, and one changed in the last 48 hours beyond the two newest');
+  ok(real.plan.every(item => !exists(home, item.name)) && real.freedFiles > 0, 'the rest removed');
+  ok(['yourrest-crm', 'yourrest-crm-data', 'yourrest-crm-backups', 'yourrest-crm-daily-backups', 'mail', FAST, ANDROID].every(name => exists(home, name)), 'the app, the data, the backups, the index, anything else and what is kept stay');
+  eq(autoPrune({home, now}).plan, [], 'again: nothing more to remove');
+}
+{
+  // nothing beyond the newest two: no candidate, no backup asked for; candidates without last night's backup: nothing removed
+  const home = account();
+  fs.rmSync(path.join(home, 'yourrest-crm-backups', 'status.json'));
+  eq(autoPrune({home, now, keep: 10}).plan, [], 'keep 10: nothing to remove, and no backup needed for that');
+  stops(() => autoPrune({home, now}), 'NO_RECENT_NIGHTLY_BACKUP', 'candidates, but no recent nightly backup');
+  ok(OLD.every(name => exists(home, name)), 'nothing removed');
+  stops(() => autoPrune({home, now, keep: 0}), 'BAD_LIST', 'keep 0 refused');
+}
+{
+  // the command line, as hosting-deploy.sh runs it after DEPLOYMENT VERIFIED
+  const home = account();
+  for (const name of [...OLD, 'yourrest-update-fast-open-activation-20261029-d1ykA5']) age(path.join(home, name), new Date(Date.now() - 3 * 86400_000));
+  age(path.join(home, OLD[0]), new Date(Date.now() - 19 * 86400_000));
+  fs.writeFileSync(path.join(home, 'yourrest-crm-backups', 'status.json'), JSON.stringify({state: 'ok', completedAt: new Date(Date.now() - 3600_000).toISOString(), backupName: 'yourrest-backup-20261101T001500000Z-ab12'}));
+  const out = spawnSync(process.execPath, [tool, '--auto', '1'], {env: {...process.env, YR_PRUNE_HOME: home}, encoding: 'utf8'});
+  ok(out.status === 0 && /PRUNE DONE: \d+ REMOVED, [0-9.]+ GB AND \d+ FILES FREED/.test(out.stdout) && out.stdout.includes('PRUNE KEPT ') && out.stdout.includes('NIGHTLY BACKUP VERIFIED'), 'it prints what it kept, removed and freed: ' + out.stdout.trim().split('\n').at(-1));
 }
 
 console.log(JSON.stringify({ok: true, checks, realHostingTested: false}));

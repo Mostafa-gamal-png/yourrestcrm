@@ -9,6 +9,9 @@
 #   backup  take a daily backup with the live release's own tools, verify it, and print the command of the daily cron job
 #   prune   remove the old copies named in yourrest-deploy/prune.json, after scripts/prune/old-copies.cjs checked each one (or only
 #           say what it would remove: a dry run)
+# After DEPLOYMENT VERIFIED (deploy and verify), the same tool removes what earlier updates left in the home folder, the 2 newest
+# activation folders, unpacked packages and uploaded packages kept (the owner, 2026-12-02: «موافق على التنظيف»; the shared account's
+# file limit). It never fails the deploy: a refusal or an error only says so.
 #   mold-link  link the earlier mold requests with what the owner confirmed (scripts/mold-link/legacy-link.cjs), or only say what it
 #           would link (yourrest-deploy/mold-link.json says which); the app keeps running
 # Every STOP from the activator ends the run with the activator's own output; nothing is retried, deleted or restored here. One thing is
@@ -28,6 +31,10 @@ activator() { "$NODE" "$HOME/$STAGE/$HELPER" "$@"; }
 SITE="${YR_SITE_ORIGIN:-https://crm.yourrest.org}"
 wake() { "$NODE" -e 'fetch(process.argv[1]+"/login",{redirect:"manual",signal:AbortSignal.timeout(30000),headers:{"Cache-Control":"no-cache"}}).then(r=>console.log("OPENED THE SITE TO START THE APP: HTTP "+r.status),()=>console.log("OPENED THE SITE TO START THE APP: NO ANSWER"))' "$SITE"; }
 waiting_for_start() { grep -q 'MIGRATION_NOT_APPLIED_START_APP_FIRST' "$1"; }
+cleanup() {
+  if [ ! -f "$HOME/yourrest-deploy/prune.cjs" ]; then echo "PRUNE SKIPPED: the cleanup tool was not uploaded"; return 0; fi
+  "$NODE" "$HOME/yourrest-deploy/prune.cjs" --auto 2 || echo "PRUNE DID NOT FINISH; THE DEPLOY STANDS"
+}
 has_python() { command -v python3 >/dev/null 2>&1; }
 # sel stop|start: what Stop App / Start App do in cPanel's Setup Node.js App, judged by the selector's own answer.
 sel() {
@@ -95,7 +102,7 @@ case "$MODE" in
     if [ "$stopped" = 1 ]; then sel start; echo "APP STARTED THROUGH CLOUDLINUX SELECTOR"; fi
     # Without the selector the host starts the app on the next request, unless Stop App was pressed in cPanel: --verify makes requests.
     for attempt in 1 2 3 4 5 6; do
-      if activator --verify > "$out" 2>&1; then cat "$out"; grep -q '^DEPLOYMENT VERIFIED$' "$out" && exit 0; else cat "$out"; fi
+      if activator --verify > "$out" 2>&1; then cat "$out"; grep -q '^DEPLOYMENT VERIFIED$' "$out" && { cleanup; exit 0; }; else cat "$out"; fi
       waiting_for_start "$out" && wake
       echo "VERIFY ATTEMPT $attempt DID NOT PASS; WAITING FOR THE APP TO START"; sleep "$PAUSE"
     done
@@ -111,6 +118,7 @@ case "$MODE" in
       wake; echo "VERIFY ATTEMPT $attempt DID NOT PASS; WAITING FOR THE APP TO START"; sleep "$PAUSE"
       set +e; activator --verify > "$out" 2>&1; code=$?; set -e; cat "$out"; attempt=$((attempt+1))
     done
+    if [ "$code" = 0 ] && grep -q '^DEPLOYMENT VERIFIED$' "$out"; then cleanup; fi
     exit "$code"
     ;;
   diagnose)

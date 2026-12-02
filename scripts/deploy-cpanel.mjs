@@ -147,7 +147,9 @@ export async function deploy(given, deps) {
     await upload(home, [[c.zipName, c.zip]], 'the upload of the package');
     log(`uploaded ${c.zipName} (${Math.round(c.zip.size / 1024 / 1024)} MB)`);
   }
-  await upload(dir, [...SCRIPTS.map(name => [name, c.scripts[name]]), ...(c.mode === 'diagnose' ? [[DIAGNOSE, c.diagnose]] : []), ...(c.mode === 'prune' ? [[PRUNE, c.prune], [PRUNE_LIST, c.pruneList]] : []), ...(c.mode === 'mold-link' ? [[MOLD_LINK, c.moldLink], [MOLD_LINK_REQUEST, c.moldLinkRequest]] : [])], 'the upload of the scripts');
+  await upload(dir, [...SCRIPTS.map(name => [name, c.scripts[name]]), ...(c.mode === 'diagnose' ? [[DIAGNOSE, c.diagnose]] : []), ...(c.mode === 'prune' ? [[PRUNE, c.prune], [PRUNE_LIST, c.pruneList]] : []),
+    // A deploy or a verify carries the old-copies tool too: after DEPLOYMENT VERIFIED it removes what earlier updates left (2026-12-02).
+    ...(['deploy', 'verify'].includes(c.mode) && c.prune ? [[PRUNE, c.prune]] : []), ...(c.mode === 'mold-link' ? [[MOLD_LINK, c.moldLink], [MOLD_LINK_REQUEST, c.moldLinkRequest]] : [])], 'the upload of the scripts');
 
   // 2. The request, then the cron line that runs it. The request goes last: a line left from before must not find half of it.
   const output = [];
@@ -230,7 +232,7 @@ async function main() {
     mode, stage: args.get('stage'), helper: args.get('helper'), run: args.get('run'), scripts,
     zip: packaged ? await fs.openAsBlob(pkg) : null, zipName: packaged ? path.basename(pkg) : null, sha256: args.get('sha256'),
     diagnose: mode === 'diagnose' ? await fs.openAsBlob(args.get('script')) : null,
-    prune: mode === 'prune' ? await fs.openAsBlob(path.join(scriptsDir, 'prune', 'old-copies.cjs')) : null,
+    prune: ['prune', 'deploy', 'verify'].includes(mode) ? await fs.openAsBlob(path.join(scriptsDir, 'prune', 'old-copies.cjs')) : null,
     pruneList: mode === 'prune' ? await fs.openAsBlob(args.get('list')) : null,
     moldLink: mode === 'mold-link' ? await fs.openAsBlob(path.join(scriptsDir, 'mold-link', 'legacy-link.cjs')) : null,
     moldLinkRequest: mode === 'mold-link' ? await fs.openAsBlob(args.get('list')) : null,

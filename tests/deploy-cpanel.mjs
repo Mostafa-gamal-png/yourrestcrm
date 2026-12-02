@@ -186,7 +186,7 @@ try {
     check((await s.run('check')).code, 0, 'check first');
     const result = await s.run('deploy', {run: '901-1'});
     check(result.code, 0, 'deploy passes');
-    check(lines(result.output), [`PACKAGE ALREADY UNPACKED IN ${STAGE}`, 'PACKAGE AND CONFIGURATION: READY. APP MAY REMAIN RUNNING.', 'APP STOPPED THROUGH CLOUDLINUX SELECTOR', '4/4 RELEASE SWITCHED', 'START APP IN CPANEL', 'APP STARTED THROUGH CLOUDLINUX SELECTOR', 'MIGRATIONS: 16', 'DEPLOYMENT VERIFIED'], 'deploy goes in the order of the guide');
+    check(lines(result.output), [`PACKAGE ALREADY UNPACKED IN ${STAGE}`, 'PACKAGE AND CONFIGURATION: READY. APP MAY REMAIN RUNNING.', 'APP STOPPED THROUGH CLOUDLINUX SELECTOR', '4/4 RELEASE SWITCHED', 'START APP IN CPANEL', 'APP STARTED THROUGH CLOUDLINUX SELECTOR', 'MIGRATIONS: 16', 'DEPLOYMENT VERIFIED', 'PRUNE SKIPPED: the cleanup tool was not uploaded'], 'deploy goes in the order of the guide (without the cleanup tool, the cleanup says so and the deploy stands)');
     check(lines(s.file('selector.log')).slice(1), ['stop --json --interpreter nodejs --app-root yourrest-crm', 'start --json --interpreter nodejs --app-root yourrest-crm'], 'the app is stopped before the activator and started after it');
     check(s.file('activator.log'), '--check\n--check\napply\n--verify\n', 'the activator: check, apply, verify');
     check(s.cron, [], 'no cron line stays');
@@ -213,14 +213,14 @@ try {
     s.env.FAKE_VERIFY = 'always'; // Start App pressed
     const uploadsBefore = s.uploads.length, verify = await s.run('verify', {run: '902-1'});
     check(verify.code, 0, 'verify alone passes');
-    check(verify.output, 'MIGRATIONS: 16\nDEPLOYMENT VERIFIED', 'verify runs --verify only');
+    check(verify.output, 'MIGRATIONS: 16\nDEPLOYMENT VERIFIED\nPRUNE SKIPPED: the cleanup tool was not uploaded', 'verify runs --verify only, then the cleanup (here without its tool: it says so)');
     check(s.uploads.slice(uploadsBefore), ['hosting-deploy.sh', 'hosting-cron.sh'], 'verify uploads no package');
   }
   // ---- 7. no selector and the host starts the app on the next request: verified without Start App
   {
     const s = cpanel(), result = await s.run('deploy');
     check(result.code, 0, 'the host started the app by itself');
-    ok(result.output.endsWith('START APP IN CPANEL\nMIGRATIONS: 16\nDEPLOYMENT VERIFIED'), 'verified straight after the switch');
+    ok(result.output.endsWith('START APP IN CPANEL\nMIGRATIONS: 16\nDEPLOYMENT VERIFIED\nPRUNE SKIPPED: the cleanup tool was not uploaded'), 'verified straight after the switch, then the cleanup');
   }
   // ---- 7b. a database step waits for the app's start, which the host gives on the first visit (2026-11-03: nobody visited for the
   // minute --verify waited): the script opens the site's login page itself, then --verify passes; a normal verify opens nothing.
@@ -229,12 +229,12 @@ try {
     try {
       const s = cpanel({env: {FAKE_VERIFY: 'after-visit', YR_SITE_ORIGIN: site.origin}}), result = await s.run('deploy');
       check(result.code, 0, 'deploy passes once the site was opened');
-      ok(result.output.includes('STOP: MIGRATION_NOT_APPLIED_START_APP_FIRST\nOPENED THE SITE TO START THE APP: HTTP 200\nVERIFY ATTEMPT 1 DID NOT PASS') && result.output.endsWith('MIGRATIONS: 16\nDEPLOYMENT VERIFIED'), 'waiting for the start: the site is opened, then verified');
+      ok(result.output.includes('STOP: MIGRATION_NOT_APPLIED_START_APP_FIRST\nOPENED THE SITE TO START THE APP: HTTP 200\nVERIFY ATTEMPT 1 DID NOT PASS') && result.output.endsWith('MIGRATIONS: 16\nDEPLOYMENT VERIFIED\nPRUNE SKIPPED: the cleanup tool was not uploaded'), 'waiting for the start: the site is opened, then verified, then the cleanup');
       check(site.visits(), ['/login'], 'one visit, to the login page');
       fs.rmSync(path.join(s.home, 'visited'));
       const verify = await s.run('verify', {run: '903-1'});
       check(verify.code, 0, 'verify alone opens the site too when the step waits');
-      ok(verify.output.startsWith('STOP: MIGRATION_NOT_APPLIED_START_APP_FIRST\nOPENED THE SITE TO START THE APP: HTTP 200\nVERIFY ATTEMPT 1 DID NOT PASS') && verify.output.endsWith('DEPLOYMENT VERIFIED'), 'verify: opened, then verified');
+      ok(verify.output.startsWith('STOP: MIGRATION_NOT_APPLIED_START_APP_FIRST\nOPENED THE SITE TO START THE APP: HTTP 200\nVERIFY ATTEMPT 1 DID NOT PASS') && verify.output.endsWith('DEPLOYMENT VERIFIED\nPRUNE SKIPPED: the cleanup tool was not uploaded'), 'verify: opened, then verified, then the cleanup');
       const normal = cpanel({env: {YR_SITE_ORIGIN: site.origin}}), before = site.visits().length, plain = await normal.run('deploy');
       check([plain.code, site.visits().length, plain.output.includes('OPENED THE SITE')], [0, before, false], 'a verify that passes opens nothing');
       const silent = cpanel({env: {FAKE_VERIFY: 'after-visit', YR_SITE_ORIGIN: 'http://127.0.0.1:9'}}), down = await silent.run('deploy', {run: '904-1'});
@@ -341,6 +341,15 @@ try {
   check([dailyBackupTime('+0000'), dailyBackupTime('-0400'), dailyBackupTime('+0530')], [{minute: '15', hour: '0'}, {minute: '15', hour: '20'}, {minute: '45', hour: '5'}], '03:15 Riyadh on a server in UTC, in New York summer time, in India');
   assert.throws(() => dailyBackupTime('EDT'), /UTC offset could not be read/); checks++;
 
+  // ---- 12c2. the cleanup after a verified deploy (2026-12-02): the tool goes up with the deploy and runs with --auto 2 after DEPLOYMENT
+  // VERIFIED; whatever it answers, even a refusal or a crash, the deploy stands
+  for (const [tool, said] of [["console.log('AUTO ' + process.argv.slice(2).join(' ')); console.log('PRUNE DONE: 1 REMOVED, 0.10 GB AND 8000 FILES FREED');", 'PRUNE DONE: 1 REMOVED, 0.10 GB AND 8000 FILES FREED'], ["console.log('PRUNE STOP NO_RECENT_NIGHTLY_BACKUP failed'); process.exit(2);", 'PRUNE DID NOT FINISH; THE DEPLOY STANDS'], ['throw new Error("boom")', 'PRUNE DID NOT FINISH; THE DEPLOY STANDS']]) {
+    const s = cpanel({selector: true, env: {FAKE_VERIFY: 'after-start'}});
+    check((await s.run('check')).code, 0, 'check first');
+    const result = await s.run('deploy', {run: '902-1', prune: new Blob([tool])});
+    check([result.code, s.uploads.includes('prune.cjs'), lines(result.output).at(-1), lines(result.output).indexOf('DEPLOYMENT VERIFIED') < lines(result.output).length - 1], [0, true, said, true], 'the cleanup runs after DEPLOYMENT VERIFIED and never fails the deploy: ' + said);
+    if (tool.startsWith("console.log('AUTO")) check(result.output.includes('AUTO --auto 2'), true, 'with --auto 2: the two newest of each kind kept');
+  }
   // ---- 12d. freeing space: the prune tool and its list are uploaded and run with the account's node, the list beside it; no package, no stop
   {
     const s = cpanel({selector: true});
