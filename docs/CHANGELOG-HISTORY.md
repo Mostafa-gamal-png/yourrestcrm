@@ -4,6 +4,15 @@ Cumulative per-release notes carried over verbatim from the previous `README.md`
 competitor-workspace and competitor-intelligence notes appeared three times) were removed; nothing else was changed.
 Arabic operating notes for individual updates live in `docs/UPDATE-*-AR.txt`; verification evidence in `docs/*VERIFICATION*.json`.
 
+## A move request to the sales manager when a region change is refused (2026-12-02, no migration)
+
+- **Asked.** Item 2 of the development suggestions, approved by the owner («2و5اعملهم الاول»). Guide 9-أج.
+- **What changed.** A marketing officer's change of region that the customer's representative does not cover is refused with the same
+  words plus `moveRequest`; the form offers «إرسال طلب لمدير المبيعات». The request (`reassign`) goes straight to the sales manager for
+  their own branch's customer (through the supervisor for another branch's). The approver chooses a representative who covers the region
+  (`moveAssigneeChoices`, the save's own rule); region and representative change in one save, or the representative is kept when they
+  cover it by then. Only a move request takes a representative (`assigneeNotAsked`). The sender reads whom it went to.
+
 ## The region «خارج المملكة» (2026-12-01, no migration)
 
 - **Asked.** The owner, with a representative's customer form: «عايز يكون فى المناطق للمندوب عند تعديل العميل خارج المملكة». Guide 9-أث.

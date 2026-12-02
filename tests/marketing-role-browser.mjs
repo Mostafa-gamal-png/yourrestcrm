@@ -9,7 +9,8 @@
 // customer's interest read only, another's hidden but its computed size shown. The administrator: the marks on the desktop table, the
 // marketing officer's direct correction in the history (Arabic and English). A marketing officer of two regions (2026-11-28) changes their
 // branch's customer's region in the form directly, a region the customer's representative does not cover is refused in the form, another
-// branch's customer is still a request. On «الزيارات»: «قوة الفرصة» A to D, its filter offering D,
+// branch's customer is still a request; a refusal offers «إرسال طلب لمدير المبيعات», and the sales manager chooses the representative who
+// covers the new region and approves (2026-12-02). On «الزيارات»: «قوة الفرصة» A to D, its filter offering D,
 // a visit graded D in its form with the owner's description under the field and saved, the table and the cards in both languages.
 // Nothing scrolls sideways, every field and filter is inside the screen, no Arabic is left in English but the data. Screenshots for the
 // report. Synthetic fixtures only.
@@ -364,7 +365,18 @@ try {
   check((await regionSave).status(), 400, 'refused by the server');
   await dialog.locator('.form-error').waitFor();
   check([await dialog.locator('.form-error').innerText(), (await stored('c7')).region], ['منطقة العميل لا تطابق صلاحية المندوب المسؤول', 'الشرقية'], 'the reason shown in the form; the customer unchanged');
+  // Beside the refusal, outside it (2026-12-02): «إرسال طلب لمدير المبيعات» sends the move as a request to the sales manager.
+  const offer = dialog.locator('[data-move-request]');
+  await offer.waitFor();
+  check([await dialog.locator('.form-error [data-move-request]').count(), (await offer.innerText()).includes('إرسال طلب لمدير المبيعات')], [0, true], 'the offer of a move request, beside the refusal');
+  await allInside(offer.locator('button'), 'the offer, 360');
+  await noSideways(page, 'the offer, 360');
   await shot(page, 'marketing-region-refused-ar-360');
+  regionSave = page.waitForResponse(response => new URL(response.url()).pathname === '/api/crm' && response.request().method() === 'POST');
+  await offer.getByRole('button', {name: 'إرسال طلب لمدير المبيعات', exact: true}).click();
+  const moveSent = await (await regionSave).json();
+  check([moveSent.pendingApproval, moveSent.approvalStage, (await stored('c7')).region], [true, 'sales_manager', 'الشرقية'], 'sent to the sales manager; the customer unchanged while it waits');
+  await dialog.waitFor({state: 'detached'});
   await page.context().close();
   page = await open('mktc', {scope: 'central,eastern'});
   // Another branch's customer (Jeddah's, in their regions): still a request.
@@ -388,6 +400,31 @@ try {
     await shot(page, 'marketing-region-form-' + tag);
     await page.context().close();
   }
+
+  // ---- 5. The sales manager decides the move request: the representative chosen among those who cover the new region (2026-12-02).
+  const moveCard = page => page.locator('[data-customer-edit-inbox] [data-customer-edit="pending"]').filter({has: page.locator('[data-customer-edit-move]')});
+  // The requests wait on the team's home page («طلبات تعديل بيانات العميل»).
+  const home = async page => { await page.goto(app.origin + '/'); await page.locator('[data-customer-edit-inbox]').waitFor(); return page; };
+  page = await home(await open('mgr', {inApp: false, viewport: SIZES['phone-320']}));
+  await moveCard(page).waitFor();
+  const assigneeSelect = moveCard(page).locator('[data-customer-edit-assignee-choice] select');
+  check([await moveCard(page).locator('[data-customer-edit-approve]').isDisabled(), (await assigneeSelect.locator('option').allInnerTexts()).slice(1).sort()], [true, ['مسؤول تسويق المنطقتين', 'مندوب المنطقتين'].sort()], 'approval waits for a representative, offered those who cover the new region in the branch');
+  await allInside(moveCard(page).locator('select, button'), 'the move request card, 320');
+  await noSideways(page, 'the move request card, 320');
+  await moveCard(page).scrollIntoViewIfNeeded();
+  await shot(page, 'manager-move-request-ar-320');
+  await page.context().close();
+  page = await home(await open('mgr', {inApp: false, viewport: SIZES.desktop, english: true}));
+  await moveCard(page).waitFor();
+  const moveText = await moveCard(page).innerText();
+  check(moveText.includes('Move request: the customer\'s current representative does not cover the new region') && moveText.includes('New representative'), true, 'in English');
+  await moveCard(page).locator('[data-customer-edit-assignee-choice] select').selectOption('repc');
+  const moved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/crm' && response.request().method() === 'POST');
+  await moveCard(page).locator('[data-customer-edit-approve]').click();
+  check((await (await moved).json()).status, 'approved', 'approved');
+  const movedRow = await app.db.prepare('SELECT assigned_to, data FROM crm_records WHERE id=?').bind('c7').first();
+  check([movedRow.assigned_to, JSON.parse(movedRow.data).region], ['repc', 'الوسطى'], 'the region and the representative changed together');
+  await page.context().close();
 
   check(errors, [], 'no page error');
   console.log(JSON.stringify({ok: true, checks, screenshots, realBrowser: true}));
