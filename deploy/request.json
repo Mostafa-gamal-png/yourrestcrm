@@ -1,1 +1,1 @@
-{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-Move-Request-20261202.zip","sha256":"9cbda6182a6d7716eed181d2b1edd5c69753dbac8e811225c8358b601cea5a84","stage":"yourrest-crm-update-move-request-20261202","helper":"yourrest-activate-update-move-request.cjs"}
+{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-Marketer-Edit-20261203.zip","sha256":"c65d8de1dbe78467b12a5515408ebfea9b6fb9878923d9c35cd88e22747d0dcc","stage":"yourrest-crm-update-marketer-edit-20261203","helper":"yourrest-activate-update-marketer-edit.cjs"}
