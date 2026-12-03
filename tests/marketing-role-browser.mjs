@@ -426,6 +426,48 @@ try {
   check([movedRow.assigned_to, JSON.parse(movedRow.data).region], ['repc', 'الوسطى'], 'the region and the representative changed together');
   await page.context().close();
 
+  // ---- 6. Editing again at once (the owner, 2026-12-03, a picture from a phone: «المسوق كل م أعدل بيانات العميل يظهر كدة» — «تغيّر السجل
+  // بواسطة مستخدم آخر»). On a slow network the refresh after a save took seconds and an edit opened from the still-open sheet carried the old
+  // version: it now waits for the refresh. And a customer really changed by someone else meanwhile keeps the marketing officer's changes on
+  // the newest copy, to review and save again.
+  {
+    await customer('c9', 'مصنع التعديل المتتالي', 'mkt', {customerInterest: 'trust'});
+    const factoryNotes = dialog => dialog.locator('label', {hasText: 'ملاحظات المصنع'}).locator('textarea').first();
+    const saveOnce = async (page, dialog) => { const reply = page.waitForResponse(r => new URL(r.url()).pathname === '/api/crm' && r.request().method() === 'POST'); await dialog.getByRole('button', {name: 'حفظ العميل'}).click(); return (await reply).status(); };
+    page = await open('mkt');
+    // Every refresh of the data three seconds slower, as on a phone's weak network.
+    await page.route('**/api/crm', async route => { if (route.request().method() === 'GET') await new Promise(resolve => setTimeout(resolve, 3000)); await route.continue(); });
+    const sheet = await openSheet(page, 'مصنع التعديل المتتالي');
+    let dialog = await openForm(page, sheet);
+    await factoryNotes(dialog).fill('التعديل الأول');
+    check(await saveOnce(page, dialog), 200, 'the first edit is saved');
+    await dialog.waitFor({state: 'hidden'});
+    // At once, while the refresh is still on its way: «تعديل» again from the same sheet.
+    dialog = await openForm(page, sheet);
+    check(await factoryNotes(dialog).inputValue(), 'التعديل الأول', 'the form opens with the first edit in it (the refresh it waited for)');
+    await factoryNotes(dialog).fill('التعديل الثاني');
+    check(await saveOnce(page, dialog), 200, 'the second edit, made at once, is saved too (it was refused as changed by another user)');
+    await dialog.waitFor({state: 'hidden'});
+    check((await stored('c9')).notes, 'التعديل الثاني', 'the second edit is what is stored');
+    check(await page.locator('.form-error').count(), 0, 'no refusal on the screen');
+    // Someone else changes the customer while the form is open: the save is refused once, the form takes the newest copy and keeps the
+    // marketing officer's change; saving again keeps both.
+    await page.unroute('**/api/crm');
+    dialog = await openForm(page, sheet);
+    await app.db.prepare("UPDATE crm_records SET data=json_set(data,'$.city','الخبر'),version=version+1 WHERE id='c9'").run();
+    await factoryNotes(dialog).fill('التعديل الثالث');
+    check(await saveOnce(page, dialog), 409, 'changed meanwhile: refused once');
+    await dialog.locator('.form-error').filter({hasText: 'وصلت نسخة أحدث من هذا السجل'}).waitFor();
+    check(await factoryNotes(dialog).inputValue(), 'التعديل الثالث', 'the change typed is kept in the form');
+    check(await dialog.locator('label', {hasText: 'المدينة'}).locator('input').first().inputValue(), 'الخبر', 'and the other change is in the form now');
+    await shot(page, 'marketing-edit-rebased-360');
+    check(await saveOnce(page, dialog), 200, 'saved again: accepted');
+    await dialog.waitFor({state: 'hidden'});
+    const after = await stored('c9');
+    check([after.notes, after.city], ['التعديل الثالث', 'الخبر'], 'both changes are stored');
+    await page.context().close();
+  }
+
   check(errors, [], 'no page error');
   console.log(JSON.stringify({ok: true, checks, screenshots, realBrowser: true}));
 } finally {

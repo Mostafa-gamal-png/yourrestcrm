@@ -119,6 +119,9 @@ type FormValues = { [field: string]: unknown; items?: QuoteLine[]; id?: string; 
 type SaveResult = { queued?: boolean; alreadySaved?: boolean; pendingApproval?: boolean; approvalStage?: 'supervisor'|'sales_manager'; requestStatus?: string };
 type RequestFailure = { message?: string; status?: number; code?: string; existingId?: string; moveRequest?: boolean };
 const crmFailure = (e: unknown): RequestFailure => typeof e === 'object' && e !== null ? e : {};
+/** The refusal of a save whose record changed after the form opened (app/api/crm/route.ts), and what the form says once it took the newest copy. */
+const RECORD_CHANGED = 'تغيّر السجل بواسطة مستخدم آخر. حدّث الصفحة ثم أعد التعديل.';
+const RECORD_REBASED = 'وصلت نسخة أحدث من هذا السجل، وأُبقيت تعديلاتك عليها. راجعها ثم اضغط حفظ مرة أخرى.';
 const fieldValue = (value: unknown) => typeof value === 'string' || typeof value === 'number' ? value : '';
 type ModelContext = { registerTool?: (tool: object, options: { signal: AbortSignal }) => unknown };
 function Pick({ value, onChange, options, placeholder = 'اختر', disabled = false, label }: {
@@ -202,6 +205,8 @@ export default function CRM() {
     // React state updates are asynchronous: lock before the first await so a
     // second submit from the same rendered form cannot issue another write.
     const masterSaveLock=useRef(false);
+    // The refresh that follows a saved customer or machine, while it runs: an edit opened meanwhile waits for it (start below).
+    const afterSaveRefresh=useRef<Promise<unknown>|null>(null),startRef=useRef<typeof start|null>(null);
     // «استيراد من ERP»: the administrator and the sales manager update their customers' ERP codes from the ERP customer export.
     const [erpCustomersOpen,setErpCustomersOpen]=useState(false);
     const canImportErpCustomers=(me?.role==='admin'||me?.role==='manager')&&can(me,'customer','import');
@@ -506,7 +511,11 @@ export default function CRM() {
         setDetailTab('info');
         setRawDetailId(id);
     } }
-    function start(kind: string, r?: Row, parent?: string, specifications = false) {
+    function start(kind: string, r?: Row, parent?: string, specifications = false, afterRefresh = false) {
+        // A customer or a machine saved a moment ago is edited from the copy the refresh brings: on a phone's slow network the refresh took
+        // seconds, and an edit opened meanwhile from the still-open sheet carried the old version and was refused as changed by another user
+        // (the owner, 2026-12-03: «المسوق كل م أعدل بيانات العميل يظهر كدة»).
+        if(r&&!afterRefresh&&afterSaveRefresh.current&&(kind==='customer'||kind==='factory')){const id=r.id;void afterSaveRefresh.current.catch(()=>{}).then(()=>{const fresh=snapshotRef.current?.records.find(x=>x.id===id) as Row|undefined;startRef.current?.(kind,fresh||r,parent,specifications,true);});return;}
         setFormDirty(false); setDiscardForm(false); setCustomerLocationPending(false);
         const repCustomerCreate=isFieldRole(me?.role)&&kind==='customer'&&!parent,serviceCustomerEdit=!!me&&isServiceRole(me.role)&&kind==='customer'&&!!r&&!parent;
         const repMachine=!!me&&isFieldRole(me.role)&&kind==='factory'&&(r?r.assignedTo===me.id:!!parent&&row(parent)?.assignedTo===me.id);
@@ -541,6 +550,7 @@ export default function CRM() {
             data = { ...data, result: visitResult(data), syncFollowup: !!data.startedAt && !data.endedAt && !!row(r.parentId) && isOpen(row(r.parentId)!) };
         setForm({ kind, row: r, data, parentId, createKey: r ? undefined : crypto.randomUUID(), editKey: r && kind === 'customer' ? crypto.randomUUID() : undefined });
     }
+    startRef.current=start;
     async function save(e: React.FormEvent) { e.preventDefault(); if (!form || masterSaveLock.current || busy || form.memberConflict || (form.kind==='customer'&&customerLocationPending))
         return; masterSaveLock.current=true; setBusy(true); setFormError(''); const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null; const clockAction = submitter?.name === 'clockAction' ? submitter.value : undefined; const moving = form.kind === 'customer' && !!form.row && !!form.moveOffered && submitter?.name === 'moveRequest'; try {
         // Enter in the location field submits without leaving it: a pasted maps link is tidied here too, before the 250-character limit judges it.
@@ -551,7 +561,8 @@ export default function CRM() {
         const locationError=customerLocationProblem(parsed.data);if(locationError)throw new Error(t(locationError));payload.data=parsed.data;}
         const result:SaveResult = form.kind==='customer'&&!form.row&&me ? await offlineSubmit('/api/crm',JSON.stringify(payload),{me,language,label:d.name||say('عميل جديد','New customer'),kind:'customer'}) : await request<SaveResult>(moving ? { ...payload, moveRequest: true } : payload);
         setForm(null);
-        await load();
+        const refresh=load();afterSaveRefresh.current=refresh;
+        try{await refresh;}finally{if(afterSaveRefresh.current===refresh)afterSaveRefresh.current=null;}
         if (result.pendingApproval || result.requestStatus) announceCustomerEdits();
         toast.success(result.pendingApproval ? say(...sentText(result.approvalStage === 'supervisor' ? 'supervisor' : 'sales_manager')) : result.requestStatus ? say('أُرسل هذا التعديل من قبل، وتم البت فيه.','This edit was sent before and has been decided.') : result.queued ? say('محفوظ على الجهاز — بانتظار المزامنة','Saved on this device — waiting to sync') : result.alreadySaved ? t('السجل محفوظ بالفعل') : clockAction === 'start' ? t('تم بدء الزيارة وحفظ وقت البداية') : clockAction === 'finish' ? t('تم إنهاء الزيارة وحساب مدتها') : t('تم الحفظ بنجاح'));
     }
@@ -560,6 +571,23 @@ export default function CRM() {
         if (form.kind === 'team' && failure.code === 'MEMBER_CONFLICT') setForm(current=>current ? {...current,memberConflict:true} : null);
         if (form.kind === 'team' && failure.code === 'MEMBER_TRACKING_PENDING') setForm(current=>current ? {...current,trackingPending:true,confirmTrackingPending:false} : null);
         if (form.kind === 'customer') setForm(current=>current ? {...current,moveOffered:failure.moveRequest===true} : null);
+        // Changed meanwhile (app/api/crm/route.ts): the newest copy is fetched and the fields this form changed are put on it, so the person
+        // reviews and saves again instead of closing the form and typing everything once more. A field both changed takes this form's value.
+        if ((form.kind === 'customer' || form.kind === 'factory') && form.row && failure.status === 409 && failure.message === RECORD_CHANGED) {
+            const old = form.row, base: FormValues = { ...old.data, ...(form.kind === 'customer' ? { assignedTo: old.assignedTo, branch: old.branch } : {}) };
+            const changed = Object.keys(form.data).filter(key => JSON.stringify(form.data[key]) !== JSON.stringify(base[key]));
+            try {
+                await load();
+                const fresh = snapshotRef.current?.records.find(x => x.id === old.id) as Row | undefined;
+                if (fresh && fresh.version !== old.version) {
+                    const data: FormValues = { ...structuredClone(fresh.data), ...(form.kind === 'customer' ? { assignedTo: fresh.assignedTo, branch: fresh.branch } : {}) };
+                    for (const key of changed) data[key] = form.data[key];
+                    setForm(current => current && current.row?.id === old.id ? { ...current, row: fresh, data, moveOffered: false } : current);
+                    setFormError(RECORD_REBASED);
+                    return;
+                }
+            } catch { /* the refusal is shown as it came */ }
+        }
         if (form.kind === 'activity' && failure.existingId) {
             try {
                 const fresh = await request();

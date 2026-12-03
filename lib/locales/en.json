@@ -365,6 +365,7 @@
   "تعذر تحميل العميل. حاول مرة أخرى.": "Could not load the customer. Try again.",
   "تعذر حفظ العميل": "Could not save the customer",
   "تغيّر السجل بواسطة مستخدم آخر. حدّث الصفحة ثم أعد التعديل.": "Another user changed this record. Refresh the page, then make your changes again.",
+  "وصلت نسخة أحدث من هذا السجل، وأُبقيت تعديلاتك عليها. راجعها ثم اضغط حفظ مرة أخرى.": "A newer copy of this record arrived and your changes were kept on it. Review them, then save again.",
   "تغيّرت الزيارة أو ارتباطها. أعد تحميل البيانات.": "The visit or its linked record has changed. Reload the data.",
   "تغيّرت المواصفات أو الماكينة. احفظ بانتظار المراجعة ثم اعتمد المواصفات الجديدة.": "The specifications or machine have changed. Save as pending review, then approve the new specifications.",
   "تفاصيل الطلب مرتبطة بالزيارة والعميل.": "Request details are linked to the visit and customer.",
