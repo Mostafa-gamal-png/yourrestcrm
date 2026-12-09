@@ -639,7 +639,8 @@ type PendingReader={me:Member;db:D1Database;members:Member[];regionCustomerIds:S
  * production) that this manager approves (the owner, 2026-11-03), each with its design files downloaded through the CRM; null for anyone
  * else. One of the CRM's own requests by the CRM's row (moldApprovesRequest: their own, their team's, or one whose requester is in no
  * sales manager's team, such as customer service's, with its customer in their regions); another manager's team's is that manager's.
- * One registered in production by its customer's Yourrest number, within the manager's regions when they do not cover all, as before.
+ * One registered in production by its customer's Yourrest number, within the manager's regions when they do not cover all, as before;
+ * one for a customer the CRM does not hold (no number) for every sales manager (2026-12-09).
  * The CRM's own request carries its customer's signature (2026-11-04), and its signature's file among the design files is labelled so. */
 export async function moldPendingFor(c:PendingReader,link:Config,{force=false}:{force?:boolean}={}):Promise<MoldPendingAnswer|null>{
  if(!canApproveMoldRequests(c.me))return null;
@@ -653,7 +654,10 @@ export async function moldPendingFor(c:PendingReader,link:Config,{force=false}:{
   const byNumber=new Map((await c.db.prepare('SELECT customer_id AS id,number FROM crm_customer_numbers').all<{id:string;number:number}>()).results.map(row=>[row.number,row.id]));
   inRegion=number=>number!==null&&c.regionCustomerIds.has(byNumber.get(number)||'');
  }
- const shown=(item:MoldPendingItem)=>{const row=item.crmRequestId?own.get(item.crmRequestId):undefined;return row?moldApprovesRequest(row,c):inRegion(item.customer.crmNumber);};
+ // One registered in production for a customer the CRM does not hold (crmNumber null) has no region here: every sales manager sees it,
+ // whatever their regions, so someone can approve it (the owner, 2026-12-09, through the products session: one of 2026-12-08 reached
+ // no manager whose regions are set). One for a CRM customer stays within its customer's region.
+ const shown=(item:MoldPendingItem)=>{const row=item.crmRequestId?own.get(item.crmRequestId):undefined;return row?moldApprovesRequest(row,c):item.customer.crmNumber===null||inRegion(item.customer.crmNumber);};
  // Signed only once production's listing holds the signature's image (by its crmFileId); until then the item says it has not arrived.
  // The payment's terms (2026-11-10): production's when it lists some (its update), else the CRM's own request's (kept in the CRM alone
  // while the update was not known, or sent before it); none beside a payment production holds as anything but "deferred".

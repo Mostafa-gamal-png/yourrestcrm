@@ -1558,6 +1558,9 @@ try {
       ['sent', {crmNumber: null, name: 'مصنع الريان للطوب', address: 'جدة، طريق الميناء', city: 'Jeddah - جده', erpCode: 'ERP-146'}, ['crmNumber', 'name', 'address', 'city', 'erpCode'], 'مصنع الريان للطوب', 'ERP-146', null, 'جدة، طريق الميناء'],
       'a name typed with another customer\'s code: production receives and stores the name and code typed, crmNumber null; nothing of f1 (its name, address or city)');
 
+    // Two requests registered in production (g2 below): one for a customer the CRM does not hold, one for f1 (an eastern customer).
+    const outside = freeMock.registerManual({customerNo: null, customerName: 'مصنع خارج النظام', salesmanName: 'مندوب الإنتاج', customerErpCode: 'X-9'});
+    const easternManual = freeMock.registerManual({customerNo: await number('f1'), customerName: 'مصنع f1', salesmanName: 'مندوب الإنتاج'});
     // (g) «طلبات بانتظار اعتمادي», the approvals by crmRequestId and by requestRef, the design file, status and resend: by the request
     const pendingOf = async who => (await listOf(who)).pending.items;
     const item = (await pendingOf('sm')).find(entry => entry.crmRequestId === free);
@@ -1573,6 +1576,16 @@ try {
     check((await raw('smW', {action: 'approve-order', crmRequestId: free})).status, 404, 'the western manager cannot approve it');
     const audit = await freeApp.db.prepare("SELECT detail FROM crm_audit WHERE record_id=? AND action='mold-request:create'").bind(free).first();
     check([JSON.parse(audit.detail).customerName, JSON.parse(audit.detail).erpCode, JSON.parse(audit.detail).notInCrm], ['مصنع الأمل', '771', true], 'audited with its name and ERP code');
+
+    // (g2) One registered in production for a customer the CRM does not hold (crmNumber null: no region here) waits for every sales
+    // manager, whatever their regions, so someone can approve it (the owner, 2026-12-09, through the products session: a request of
+    // 2026-12-08 never reached the manager, whose regions are set). One registered for a CRM customer stays with that customer's region.
+    const listed = async (who, ref) => (await pendingOf(who)).some(entry => entry.requestRef === ref);
+    check([await listed('smW', outside.requestRef), await listed('sm', outside.requestRef)], [true, true], 'a customer outside the CRM: listed for the western manager and the eastern one');
+    check([await listed('smW', easternManual.requestRef), await listed('sm', easternManual.requestRef)], [false, true], 'an eastern CRM customer\'s: still the eastern manager\'s only');
+    res = await raw('smW', {action: 'approve-order', requestRef: outside.requestRef, page: 'refs'}); body = await res.json();
+    check([res.status, body.status.approvals.sales !== null, await listed('smW', outside.requestRef)], [200, true, false], 'the western manager approves it by its requestRef: off the list');
+    check((await raw('smW', {action: 'approve-order', requestRef: easternManual.requestRef, page: 'refs'})).status, 409, 'and cannot approve the eastern one');
 
     // (h) production refuses it for its missing Yourrest number (its application back as before, say): a wait, never final
     freeMock.answerNext('requests', 400, {error: {code: 'invalid_payload', message: 'Some fields are missing or invalid.', fields: ['customer.crmNumber']}});
