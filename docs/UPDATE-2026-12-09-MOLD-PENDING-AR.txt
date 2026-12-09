@@ -1,0 +1,38 @@
+تحديث يورست CRM — 2026-12-09، اسم الحزمة: update-mold-pending-20261209
+
+الحزمة تخص crm.yourrest.org فقط. تُرفع بعد حزمة update-marketer-edit-20261203، وتشمل كل ما قبلها.
+دون ترحيل ودون تغيير في بنية قاعدة البيانات (تبقى على 26 ترحيلًا). لا نسخة أندرويد جديدة: يبقى 1.0.16 (17) هو المطلوب.
+لا تشغّل setup.cjs ولا تنسخ الملفات فوق التطبيق الحالي ولا تعدّل settings.cjs أو مجلد البيانات yourrest-crm-data.
+
+== ما الجديد (سؤال المالك عن طريق جلسة تطبيق المنتجات 2026-12-09، ثم «اه ابعتلهم ينفذوا الحل الدائم») ==
+- طلب القالب المسجّل في تطبيق المنتجات لعميل غير مسجّل في الـ CRM (بلا رقم يورست) يظهر الآن في «طلبات بانتظار اعتمادي» لكل مدير مبيعات، حتى لو كان حسابه محددًا بمناطق، ويعتمده كالمعتاد. كان يُستبعد لأن هذا العميل لا منطقة له في الـ CRM.
+- لا تغيير في باقي الطلبات: طلب الـ CRM يظهر حسب المندوب وفريقه، والطلب المسجّل في تطبيق المنتجات لعميل مسجّل في الـ CRM يظهر حسب منطقة العميل.
+- لا تغيير في قاعدة البيانات.
+
+خطوات الرفع (الحزمة update-mold-pending-20261209)
+-----------------------------------------------
+لا ترحيل في هذه الحزمة: القاعدة تبقى على 26 ترحيلًا.
+
+1. نسخة احتياطية لليوم: إن كانت هذه أول حزمة لليوم يأخذها المُفعِّل بنفسه في الخطوة 4، وإن سبقتها حزمة في اليوم نفسه يعيد استعمال نسختها. لا تنفذ شيئًا هنا.
+
+2. والتطبيق يعمل، ارفع الحزمة وفكّها داخل:
+/home/youriedx/yourrest-crm-update-mold-pending-20261209
+يجب أن يظهر مجلد release والملف yourrest-activate-update-mold-pending.cjs مباشرة داخل هذا المسار. (مجلد جديد؛ لا تفكّ فوق أي مجلد قديم.)
+
+3. افحص الحزمة دون إيقاف التطبيق:
+cd /home/youriedx && /opt/alt/alt-nodejs22/root/usr/bin/node /home/youriedx/yourrest-crm-update-mold-pending-20261209/yourrest-activate-update-mold-pending.cjs --check
+يجب أن يظهر PACKAGE AND CONFIGURATION: READY. إن ظهر STOP فلا تكمل، واحتفظ بالناتج وأرسله.
+
+4. عند الجاهزية، اضغط Stop App لتطبيق يورست فقط، ثم نفّذ:
+cd /home/youriedx && /opt/alt/alt-nodejs22/root/usr/bin/node /home/youriedx/yourrest-crm-update-mold-pending-20261209/yourrest-activate-update-mold-pending.cjs
+
+5. عند ظهور START APP IN CPANEL اضغط Start App، ثم:
+cd /home/youriedx && /opt/alt/alt-nodejs22/root/usr/bin/node /home/youriedx/yourrest-crm-update-mold-pending-20261209/yourrest-activate-update-mold-pending.cjs --verify
+النجاح النهائي: DEPLOYMENT VERIFIED، وقبله MIGRATIONS: 26 و /api/crm/opportunity-next-dates: 405.
+
+6. بعد النجاح: بلّغ الجميع بتحديث أي صفحة CRM مفتوحة.
+
+إذا ظهر STOP أو أي خطأ: احتفظ بالناتج للمراجعة. لا تحذف ملفات الحالة أو القفل ولا تكرر التبديل قبل المراسلة.
+
+== الرجوع للنسخة السابقة (update-marketer-edit-20261203) ==
+دون ترحيل، فالرجوع بالكود فقط: أعد المجلد القديم الذي حفظه المُفعِّل (سطر ACTIVATION CHECKPOINT) ثم Start App. يعود طلب العميل غير المسجّل في الـ CRM إلى الظهور فقط لمدير مبيعات حسابه على «كل المناطق». البيانات لا تتأثر.
