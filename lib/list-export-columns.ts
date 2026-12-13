@@ -5,7 +5,7 @@
 // English through the page's translator (`tr`, lib/i18n.ts t; the identity in Arabic), and what people wrote as they wrote it. Pure.
 import {exportTable,dayCell,momentCell,yesNo,sayIn,type ExportColumn,type ExportLanguage,type ExportTable} from './list-export';
 import {stageLabels,today,type Member,type Row} from './crm';
-import {JOURNEY_CONTACT_TEXT,JOURNEY_STATE_TEXT,journeyDate,journeyStopState} from './journeys';
+import {JOURNEY_CONTACT_TEXT,JOURNEY_STATE_TEXT,journeyDate,journeyEstimate,journeyStopState} from './journeys';
 import {customerFollowupPlans,followupTypes} from './customer-followups';
 import {visitCustomer} from './customer-visits';
 import {contactTypes} from './visits';
@@ -74,7 +74,7 @@ export function journeyTables(report:Pick<JourneyReportData,'date'|'stops'|'comm
  const stops:ExportColumn<JourneyReportStop>[]=[
   ['اليوم','Day',s=>dayCell(s.date)],['المندوب','Representative',s=>s.memberName],['العميل','Customer',s=>s.snapshot.customerName],['المنطقة','Region',s=>s.snapshot.region],
   ['الحالة','State',s=>say(...JOURNEY_STATE_TEXT[journeyStopState(s,day)])],['اختيار العميل','Customer selected',s=>momentCell(s.selectedAt)],['الوصول','Arrival',s=>momentCell(s.data.arrivalAt)],
-  ['المغادرة','Departure',s=>momentCell(s.data.departureAt)],['مدة الزيارة (دقيقة)','Visit duration (minutes)',s=>minutes(s.data.durationSeconds)],['المدة غير مؤكدة','Duration uncertain',s=>yesNo(s.data.durationUncertain,say)],
+  ['المغادرة','Departure',s=>momentCell(s.data.departureAt)],['مدة الزيارة (دقيقة)','Visit duration (minutes)',s=>minutes(s.data.durationSeconds)],['المدة غير مؤكدة','Duration uncertain',s=>yesNo(s.data.durationUncertain,say)],['المدة التقديرية (دقيقة)','Estimated duration (minutes)',s=>minutes(journeyEstimate(s,s.points,day)?.seconds??null)],
   ['فترات الانقطاع','Tracking gaps',s=>s.data.gaps.length],['آخر نتيجة','Latest outcome',s=>latest(s.results)?.result||''],['الإجراء القادم','Next action',s=>latest(s.results)?.nextAction||''],['موعد المتابعة القادمة','Next follow-up date',s=>dayCell(latest(s.results)?.nextDate)],
  ];
  const contacts:ExportColumn<JourneyCommunication>[]=[

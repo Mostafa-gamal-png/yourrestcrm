@@ -44,7 +44,14 @@ export function applyJourneyPoint(stop:JourneyStop,point:JourneyPoint):JourneySt
  const previous=next.data.lastPoint;
  if(!previous&&Date.parse(point.capturedAt)-Date.parse(next.selectedAt)>JOURNEY_GAP_MS)next=journeyGap(next,point.capturedAt,'tracking_not_started');
  if(previous&&Date.parse(point.capturedAt)<=Date.parse(previous.capturedAt))throw new Error('POINT_OUT_OF_ORDER');
- if(previous&&implausibleJourneyJump(previous,point)){next=journeyGap(next,point.capturedAt,'implausible_location_jump');next.data.lastPoint=point;return next;}
+ if(previous&&implausibleJourneyJump(previous,point)){
+  next=journeyGap(next,point.capturedAt,'implausible_location_jump');
+  // An accurate reading inside the factory area right after a jump may begin an arrival (the owner, 2026-12-13): it still needs a
+  // consistent reading 15 seconds later, an inaccurate one begins nothing, and a jump back clears it (journeyGap drops the candidate).
+  const target=next.snapshot;
+  if(!next.data.arrivalAt&&target.latitude!==null&&target.longitude!==null&&point.accuracy<=JOURNEY_MAX_ACCURACY&&distanceMeters(point,{latitude:target.latitude,longitude:target.longitude})+point.accuracy<=JOURNEY_ENTER_METERS)next.data.candidate={type:'inside',at:point.capturedAt};
+  next.data.lastPoint=point;return next;
+ }
  if(previous&&Date.parse(point.capturedAt)-Date.parse(previous.capturedAt)>JOURNEY_GAP_MS)next=journeyGap(next,point.capturedAt,'tracking_gap');
  const data=next.data,target=next.snapshot;
  if(previous&&data.gaps.some(g=>Date.parse(g.to)>Date.parse(previous.capturedAt)&&Date.parse(g.to)<=Date.parse(point.capturedAt)))delete data.candidate;
@@ -79,4 +86,18 @@ export function projectJourneyWindow(stop:JourneyStop,now:string){
 }
 /** Segments only join consecutive accurate samples within the observation window. */
 export function journeySegments(points:JourneyPoint[],gaps:JourneyGap[]=[]){const segments:JourneyPoint[][]=[];let current:JourneyPoint[]=[];for(const point of points){const prior=current.at(-1),broken=point.accuracy>JOURNEY_MAX_ACCURACY||prior&&(Date.parse(point.capturedAt)-Date.parse(prior.capturedAt)>JOURNEY_GAP_MS||implausibleJourneyJump(prior,point)||gaps.some(g=>Date.parse(g.to)>Date.parse(prior.capturedAt)&&Date.parse(g.from)<Date.parse(point.capturedAt)));if(broken){if(current.length)segments.push(current);current=[];}if(point.accuracy<=JOURNEY_MAX_ACCURACY)current.push(point);}if(current.length)segments.push(current);return segments;}
+/** What the report shows for a stop that ended without a confirmed departure (the owner, 2026-12-13: «اعمل المدة التقديرية»): from
+ *  the confirmed arrival, else the first accurate reading inside the factory area, to the last accurate reading inside it. Display
+ *  only: never stored, never written to a visit and never counted in an indicator; its end is location evidence alone, never the
+ *  moment the next customer was chosen or the recording stopped. Two readings inside at least, else nothing. */
+export type JourneyEstimate={from:string;to:string;seconds:number;fromArrival:boolean};
+export function journeyEstimate(stop:Pick<JourneyStop,'state'|'date'|'closedAt'|'selectedAt'|'snapshot'|'data'>,points:readonly JourneyPoint[],day:string=journeyDate()):JourneyEstimate|null{
+ if(stop.data.departureAt||journeyStopState(stop,day)!=='interrupted')return null;
+ const {latitude,longitude}=stop.snapshot;if(latitude===null||longitude===null)return null;
+ const from=Date.parse(stop.selectedAt),until=stop.closedAt?Date.parse(stop.closedAt):Infinity;
+ const inside=points.filter(point=>{const at=Date.parse(point.capturedAt);return at>=from&&at<=until&&Number.isFinite(point.accuracy)&&point.accuracy<=JOURNEY_MAX_ACCURACY&&distanceMeters(point,{latitude,longitude})+point.accuracy<=JOURNEY_ENTER_METERS;}).map(point=>point.capturedAt).sort((a,b)=>Date.parse(a)-Date.parse(b));
+ if(inside.length<2)return null;
+ const start=stop.data.arrivalAt||inside[0],end=inside.at(-1)!,seconds=Math.floor((Date.parse(end)-Date.parse(start))/1000);
+ return seconds>0?{from:start,to:end,seconds,fromArrival:!!stop.data.arrivalAt}:null;
+}
 export function journeyVisitTiming(stop:JourneyStop){return{journeyStopId:stop.id,timingSource:'journey',startedAt:stop.data.arrivalAt||'',endedAt:stop.data.departureAt||'',durationSeconds:stop.data.durationSeconds,durationReview:stop.data.durationUncertain||!stop.data.departureAt,journeyDurationUncertain:stop.data.durationUncertain};}

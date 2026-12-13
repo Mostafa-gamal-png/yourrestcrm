@@ -155,10 +155,17 @@ const plans=F.customerFollowupPlans(records),history=records.filter(r=>F.isCusto
  const stop={id:'s1',memberId:'rep',memberName:'عضو rep',date:'2026-11-18',customerId:'c1',regionScope:'all',snapshot:{customerName:'مصنع النور',region:'الشرقية',latitude:26.4,longitude:50.1},selectedAt:'2026-11-18T05:00:00.000Z',closedAt:null,state:'onsite',data:{arrivalAt:'2026-11-18T05:30:00.000Z',departureAt:null,durationSeconds:null,durationUncertain:true,observedSeconds:0,gaps:[{from:'a',to:'b',reason:'x'}],events:[]},version:1,points:[],segments:[],results:[{id:'r1',date:'2026-11-18',createdAt:'2026-11-18T06:00:00.000Z',type:'visit',summary:'زيارة',result:'تم الاتفاق',nextAction:'التسليم',nextDate:'2026-11-25'}]};
  const call={id:'k1',date:'2026-11-18',createdAt:'2026-11-18T09:15:00.000Z',type:'call',summary:'متابعة',result:'لم يرد',nextAction:'',nextDate:'',memberId:'rep',memberName:'عضو rep',customerId:'c2',customerName:'مصنع الريان'};
  const [stops,contacts]=C.journeyTables({date:'2026-11-18',stops:[stop],communications:[call]},'ar','2026-11-19');
- eq(stops.rows,[[{date:'2026-11-18'},'عضو rep','مصنع النور','الشرقية','سجل غير مكتمل',{date:'2026-11-18 08:00'},{date:'2026-11-18 08:30'},'','','نعم',1,'تم الاتفاق','التسليم',{date:'2026-11-25'}]],'a stop of an earlier day never closed is an incomplete record (as the card), its times in Riyadh');
+ eq(stops.rows,[[{date:'2026-11-18'},'عضو rep','مصنع النور','الشرقية','سجل غير مكتمل',{date:'2026-11-18 08:00'},{date:'2026-11-18 08:30'},'','','نعم','',1,'تم الاتفاق','التسليم',{date:'2026-11-25'}]],'a stop of an earlier day never closed is an incomplete record (as the card), its times in Riyadh');
  eq(contacts.rows,[[{date:'2026-11-18 12:15'},'عضو rep','مصنع الريان','اتصال','متابعة','لم يرد','','']],'a contact by the screen\'s name of its type («اتصال», never the stored key)');
  eq(C.journeyTables({date:'2026-11-18',stops:[],communications:[call,{...call,id:'k2',type:'quote'}]},'en','2026-11-18')[1].rows.map(row=>row[3]),['Call','Quotation'],'in English, the screen\'s English names (GSCO 2.13.80 fixed the stored keys there)');
  eq(J.journeyStopState({state:'onsite',date:'2026-11-19',closedAt:null},'2026-11-19'),'onsite','today\'s stop keeps its state');
+ {
+  const at=seconds=>new Date(Date.parse('2026-11-18T05:30:00.000Z')+seconds*1000).toISOString(),near=(seconds,id)=>({id,capturedAt:at(seconds),latitude:26.4,longitude:50.1,accuracy:10});
+  const ended={...stop,state:'interrupted',closedAt:at(600),data:{...stop.data,arrivalAt:null,durationUncertain:false},points:[near(0,'a'),near(130,'b'),{...near(200,'c'),accuracy:300}]};
+  const [estimated]=C.journeyTables({date:'2026-11-18',stops:[ended],communications:[]},'ar','2026-11-19');
+  eq(estimated.header[10],'المدة التقديرية (دقيقة)');eq(estimated.rows[0][8],'','the verified duration stays empty');eq(estimated.rows[0][10],2,'the estimate: first to last accurate reading inside the factory area, 130 seconds');
+  eq(C.journeyTables({date:'2026-11-18',stops:[ended],communications:[]},'en','2026-11-19')[0].header[10],'Estimated duration (minutes)');
+ }
 }
 
 // ---- 9. the customer-service lists

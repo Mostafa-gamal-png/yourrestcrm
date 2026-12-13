@@ -17,9 +17,12 @@ export function durationLabel(data:VisitTiming,language='ar'){
   if(journey&&data.startedAt&&!data.endedAt&&!data.journeyDurationUncertain)return say('جارية','In progress');
   return journey?say('غير مكتملة','Incomplete'):data.startedAt&&!data.endedAt?say('جارية','In progress'):say('غير مسجلة','Not recorded');
  }
- const label=seconds<60?say(`${seconds} ثانية`,`${seconds} sec`):say(`${Number((seconds/60).toFixed(1)).toLocaleString('en-US')} دقيقة`,`${Number((seconds/60).toFixed(1)).toLocaleString('en-US')} min`);
+ const label=durationAmount(seconds,language);
  return estimated?`${label} · ${say('تقديرية','Estimated')}`:label;
 }
+function durationAmount(seconds:number,language:string){const minutes=Number((seconds/60).toFixed(1)).toLocaleString('en-US');return language==='en'?(seconds<60?`${seconds} sec`:`${minutes} min`):(seconds<60?`${seconds} ثانية`:`${minutes} دقيقة`);}
+/** The report's estimate of a stop that ended without a confirmed departure (lib/journeys.ts journeyEstimate), worded as durationLabel's. */
+export function estimatedDurationLabel(seconds:number,language='ar'){return `${durationAmount(seconds,language)} · ${language==='en'?'Estimated':'تقديرية'}`;}
 export function durationNeedsReview(data:VisitTiming){if(data.timingSource==='journey'&&data.startedAt&&!data.endedAt&&!data.journeyDurationUncertain)return false;return data.timingSource==='journey'?!!data.journeyDurationUncertain||!!data.durationReview||(observedJourneySeconds(data)??0)>86400:(durationSeconds(data.startedAt,data.endedAt)??0)>86400;}
 // Made once and reused: these run for every visit drawn in a list.
 const riyadhDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}),visitTime=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});

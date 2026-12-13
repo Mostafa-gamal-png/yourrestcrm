@@ -264,6 +264,32 @@ await post({action:'end',reason:'contact_type_changed',stopId:todayStop.id});
 trip=feed(fresh(),point(0),point(15));trip=feed(trip,point(30,100000));eq(trip.data.departureAt,null);eq(trip.data.candidate,undefined);eq(trip.data.durationUncertain,true);ok(trip.data.gaps.some(g=>g.reason==='implausible_location_jump'));
 eq(engine.journeySegments([point(0),point(15),point(30,100000),point(45,100000)],trip.data.gaps).map(segment=>segment.map(p=>p.id)),[['p-0','p-15'],['p-30','p-45']]);
 
+// An accurate reading inside the factory area right after a jump begins an arrival (the owner, 2026-12-13): it still needs a
+// consistent reading 15 seconds later; an inaccurate one begins nothing; a jump back clears it; the time on site is not credited across it.
+trip=feed(fresh(),point(0,5000,300),point(20,5000,300),point(40,0,10));ok(trip.data.gaps.some(g=>g.reason==='implausible_location_jump'&&g.to===at(40)));eq(trip.data.candidate,{type:'inside',at:at(40)},'The accurate reading after the jump starts the arrival candidate');eq(trip.data.arrivalAt,null,'One reading after a jump confirms nothing');
+trip=feed(trip,point(50,0,10));eq(trip.data.arrivalAt,null,'Less than 15 seconds confirms nothing');trip=feed(trip,point(60,0,10));eq(trip.state,'onsite');eq(trip.data.arrivalAt,at(40),'The arrival begins at the accurate reading after the jump');eq(trip.data.observedSeconds,20);
+trip=feed(fresh(),point(0,5000,300),point(20,0,200));eq(trip.data.candidate,undefined,'An inaccurate reading after a jump begins nothing');trip=feed(trip,point(40,0,10),point(55,0,10));eq(trip.data.arrivalAt,at(40));
+trip=feed(fresh(),point(0,5000,10),point(20,0,10));eq(trip.data.candidate,{type:'inside',at:at(20)});trip=feed(trip,point(40,5000,10));eq(trip.data.candidate,undefined,'A jump back clears the candidate');eq(trip.data.arrivalAt,null);trip=feed(trip,point(60,5000,10));eq(trip.data.arrivalAt,null,'Readings far away never confirm the arrival');
+trip=feed(fresh('no-coordinates',null),point(0,5000,10),point(20,0,10));eq(trip.data.candidate,undefined,'No factory location, no candidate');
+trip=feed(fresh(),point(0,0,5),point(15,0,5));const onSite=trip.data.observedSeconds;trip=feed(trip,point(16,130,5));ok(trip.data.gaps.some(g=>g.reason==='implausible_location_jump'));eq(trip.data.observedSeconds,onSite,'No time on site is credited across a jump');eq(trip.data.arrivalAt,at(0),'A jump after the arrival changes no arrival');
+
+// The report's estimate of a stop that ended without a confirmed departure (the owner, 2026-12-13): from the confirmed arrival, else
+// the first accurate reading inside the factory area, to the last accurate reading inside it; display only, never stored.
+let estimated=[point(0,5000,300),point(20,5000,300),point(40,0,10),point(55,0,90),point(70,20,30)];
+trip=engine.closeJourney(feed(fresh(),...estimated),at(90),'customer_changed');eq(trip.data.arrivalAt,null);
+eq(engine.journeyEstimate(trip,estimated,day),{from:at(40),to:at(70),seconds:30,fromArrival:false},'First to last accurate reading inside, an inaccurate one between them ignored');
+eq(trip.data.durationSeconds,null,'The estimate changes nothing stored');eq(engine.journeyVisitTiming(trip).durationSeconds,null);eq('estimate' in trip.data,false);
+estimated=[point(0),point(15),point(30),point(45,300)];trip=engine.closeJourney(feed(fresh(),...estimated),at(5000),'customer_changed');eq(trip.data.arrivalAt,at(0));
+eq(engine.journeyEstimate(trip,estimated,day),{from:at(0),to:at(30),seconds:30,fromArrival:true},'From the confirmed arrival to the last reading inside: never the moment the next customer was chosen');
+eq(engine.journeyEstimate(trip,[...estimated,point(-30),point(5001)],day),{from:at(0),to:at(30),seconds:30,fromArrival:true},'Readings before the selection or after the close are not the stop\'s');
+estimated=[point(0,600),point(20)];eq(engine.journeyEstimate(engine.closeJourney(feed(fresh(),...estimated),at(40),'customer_changed'),estimated,day),null,'One reading inside is no duration');
+estimated=[point(0,0,80),point(20,0,80)];eq(engine.journeyEstimate(engine.closeJourney(feed(fresh(),...estimated),at(40),'customer_changed'),estimated,day),null,'Inaccurate readings are no evidence');
+estimated=[point(0,145,10),point(20,145,10)];eq(engine.journeyEstimate(engine.closeJourney(feed(fresh(),...estimated),at(40),'customer_changed'),estimated,day),null,'The accuracy circle must fit inside the area');
+estimated=[point(0),point(20)];eq(engine.journeyEstimate(engine.closeJourney(feed(fresh('none',null),...estimated),at(40),'customer_changed'),estimated,day),null,'No factory location, no estimate');
+estimated=[point(0),point(15),point(30)];eq(engine.journeyEstimate(feed(fresh(),...estimated),estimated,day),null,'A stop still open today is in progress, not estimated');
+eq(engine.journeyEstimate(feed(fresh(),...estimated),estimated,'2026-12-31'),{from:at(0),to:at(30),seconds:30,fromArrival:true},'An earlier day never closed is an incomplete record and is estimated');
+estimated=[point(0),point(15),point(30,300),point(45,300)];eq(engine.journeyEstimate(feed(fresh(),...estimated),estimated,day),null,'A confirmed departure keeps its own duration');
+
 // Daily enrichment is a read-only projection of authorized evidence, including
 // contacts captured offline and plans that were already due on the selected day.
 const reportDay='2026-10-01',capturedOffline='2026-10-01T09:03:00.000Z';
