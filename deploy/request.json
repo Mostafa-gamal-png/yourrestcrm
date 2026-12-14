@@ -1,1 +1,1 @@
-{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-Estimated-Duration-20261213.zip","sha256":"30b73a287892ddc3a982a8fff1b2adc0fe933ede078e0e55653c2b789e8d820b","stage":"yourrest-crm-update-estimated-duration-20261213","helper":"yourrest-activate-update-estimated-duration.cjs"}
+{"mode":"diagnose","script":"scripts/diagnose/estimated-duration.cjs"}
