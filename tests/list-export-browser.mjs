@@ -96,7 +96,8 @@ try {
     {page: 'service-leads', who: 'cs', address: '/#activity', file: 'opportunity-sources', header: ['رقم الفرصة', 'Opportunity number'], before: async page => { await page.locator('details[data-service-leads] > summary').click(); }},
     {page: 'service-kpi', who: 'csm', address: '/#service-kpi', file: 'service-evaluation', header: ['الفريق', 'Team']},
     {page: 'followups', who: 'owner', address: '/#followup', file: 'followups', header: ['العميل', 'Customer']},
-    {page: 'mold-requests', who: 'owner', address: '/#mold-requests', file: 'mold-requests', header: ['رقم أمر الإنتاج', 'Production order']},
+    // The administrator approves mold requests since 2026-12-14, so the page opens on «طلبات بانتظار اعتمادي»; the export is on «كل الطلبات».
+    {page: 'mold-requests', who: 'owner', address: '/#mold-requests', file: 'mold-requests', header: ['رقم أمر الإنتاج', 'Production order'], before: async page => { await page.locator('.mold-tabs [role="tab"]').nth(1).click(); }},
     {page: 'journeys', who: 'sup', address: '/#journeys', file: 'day-report', header: ['اليوم', 'Day'], before: async page => { const pick = page.locator('.journey-toolbar select'); await page.waitForFunction(() => document.querySelector('.journey-toolbar select option[value="rep"]')); await pick.selectOption('rep'); await page.locator('.journey-stop').first().waitFor(); }},
     {page: 'sales', who: 'owner', address: '/#sales', file: 'sales', header: ['تاريخ البيع', 'Sale date']},
     {page: 'kpis', who: 'mgr', address: '/?tab=results#targets', file: 'performance-results', header: ['الشهر', 'Month']},

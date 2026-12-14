@@ -78,6 +78,10 @@ try {
     await page.locator('.mobile-bottom-navigation button[aria-haspopup="dialog"]:visible, button.nav-item:visible').first().waitFor();
     if (await more.isVisible()) { await more.click(); await page.locator('.mobile-overflow-pages button[data-page="mold-requests"]').click(); await page.locator('.mobile-navigation-sheet').waitFor({state: 'detached'}); }
     else await page.locator('button.nav-item', {hasText: /طلبات تصنيع القوالب|Mold requests/}).first().click();
+    // Whoever approves (the sales managers, and since 2026-12-14 the administrator) lands on «طلبات بانتظار اعتمادي»; the filters are
+    // on «كل الطلبات». The tabs and the filters both come with the page's data.
+    await page.locator('.mold-page .mold-tabs, .mold-page .mold-filters').first().waitFor();
+    if (await page.locator('.mold-page .mold-tabs').count()) await page.locator('.mold-tabs [role="tab"]').nth(1).click();
     await page.locator('.mold-page .mold-filters').waitFor();
     await page.locator('.mold-card').first().waitFor();
     return page;
@@ -102,12 +106,14 @@ try {
   check(await panel(owner).locator('.mold-filter > span:first-child').allInnerTexts(), ['الحالة', 'واقف عند', 'المندوب', 'من تاريخ', 'إلى تاريخ', 'بحث'], 'the owner\'s filters, «المصدر» left out');
   check([await panel(owner).getAttribute('aria-label'), await input(owner, 'query').getAttribute('placeholder'), await input(owner, 'query').getAttribute('type')], ['تصفية طلبات القوالب', 'عميل، مندوب، وصف، سريال، رقم أمر...', 'search'], 'the panel\'s name and the wide search');
   check(await options(owner, 'status'), ['كل الحالات', 'المفتوحة (لم تُسلَّم)', 'لم يصل للإنتاج بعد', 'بانتظار ملف التصميم', 'الربط مع الإنتاج غير مفعَّل', 'أعادتها المالية', 'استلمه الإنتاج', 'قيد التصنيع', 'تم التصنيع', 'تم التسليم للعميل', 'ملغى'], '«الحالة»: the statuses the list holds, in the card\'s words');
-  check(await options(owner, 'step'), ['كل المراحل', 'بانتظار اعتماد مدير المبيعات', 'بانتظار اعتماد المالية', 'في التصنيع', 'في التصنيع · Core and Connector', 'بانتظار التسليم'], '«واقف عند»: the steps and the stage reached');
+  // The administrator approves since 2026-12-14: the request at the sales manager's step is «بانتظار اعتمادك» for him, on its card and
+  // among the steps, as it is for a sales manager.
+  check(await options(owner, 'step'), ['كل المراحل', 'بانتظار اعتمادك', 'بانتظار اعتماد مدير المبيعات', 'بانتظار اعتماد المالية', 'في التصنيع', 'في التصنيع · Core and Connector', 'بانتظار التسليم'], '«واقف عند»: the steps and the stage reached');
   check(await options(owner, 'member'), ['كل المندوبين', 'أحمد العتيبي', 'خالد الشمري', 'سارة الحربي'], '«المندوب»: every requester once, by name');
   check([await clear(owner).count(), await panel(owner).locator('.mold-filter-count').count(), await panel(owner).locator('.mold-returned-filter').innerText().then(text => text.replace(/\s+/g, ' ').trim())], [0, 0, 'أعادتها المالية 1'], 'nothing set: no «مسح الفلاتر»; «أعادتها المالية» as before');
   const chips = await owner.locator('.mold-card').evaluateAll(list => list.map(card => [card.querySelector('header strong').textContent, card.querySelector('.mold-chip').textContent, card.querySelector('.mold-card-sending')?.textContent || '']));
   check(Object.fromEntries(chips.map(([name, chip, line]) => [name, [chip, line]])), {
-    [customerOf.design]: ['لم يصل للإنتاج بعد', 'بانتظار ملف التصميم'], [customerOf.off]: ['لم يصل للإنتاج بعد', 'الربط مع الإنتاج غير مفعَّل'], [customerOf.sales]: ['بانتظار اعتماد مدير المبيعات', ''], [customerOf.finance]: ['بانتظار اعتماد المالية', ''],
+    [customerOf.design]: ['لم يصل للإنتاج بعد', 'بانتظار ملف التصميم'], [customerOf.off]: ['لم يصل للإنتاج بعد', 'الربط مع الإنتاج غير مفعَّل'], [customerOf.sales]: ['بانتظار اعتمادك', ''], [customerOf.finance]: ['بانتظار اعتماد المالية', ''],
     [customerOf.making]: ['في التصنيع', ''], [customerOf.ready]: ['بانتظار التسليم', ''], [customerOf.delivered]: ['تم التسليم', ''], [customerOf.cancelled]: ['ملغى', 'الربط مع الإنتاج غير مفعَّل'],
   }, 'the cards say what the choices say');
   await noOverflow(owner, 'the computer, Arabic');
@@ -118,7 +124,7 @@ try {
   check(await panel(owner).locator('.mold-filter-count').innerText(), 'يظهر 1 من 8', 'how many are shown');
   await clear(owner).click();
   check([await select(owner, 'status').inputValue(), await clear(owner).count(), (await cards(owner)).length], ['', 0, 8], '«مسح الفلاتر»: all again, and it goes');
-  const byStep = {'بانتظار اعتماد مدير المبيعات': expect('sales'), 'بانتظار اعتماد المالية': expect('finance'), 'في التصنيع': expect('making'), 'في التصنيع · Core and Connector': expect('making'), 'بانتظار التسليم': expect('ready')};
+  const byStep = {'بانتظار اعتمادك': expect('sales'), 'بانتظار اعتماد مدير المبيعات': expect('sales'), 'بانتظار اعتماد المالية': expect('finance'), 'في التصنيع': expect('making'), 'في التصنيع · Core and Connector': expect('making'), 'بانتظار التسليم': expect('ready')};
   for (const [label, expected] of Object.entries(byStep)) { await select(owner, 'step').selectOption({label}); check(await cards(owner), expected, '«واقف عند» ' + label); }
   await reset(owner);
   for (const [label, expected] of Object.entries({'أحمد العتيبي': expect('design', 'off', 'making', 'cancelled'), 'خالد الشمري': expect('sales', 'finance', 'delivered'), 'سارة الحربي': expect('ready')})) { await select(owner, 'member').selectOption({label}); check(await cards(owner), expected, '«المندوب» ' + label); }
@@ -167,7 +173,7 @@ try {
   const english = await open('owner', {language: 'en'});
   check(await panel(english).locator('.mold-filter > span:first-child').allInnerTexts(), ['Status', 'Waiting at', 'Sales rep', 'From date', 'To date', 'Search'], 'the labels in English');
   check(await options(english, 'status'), ['All statuses', 'Open (not delivered)', 'Not in production yet', 'Waiting for the design file', 'The production link is off', 'Returned by finance', 'Received by production', 'In production', 'Produced', 'Delivered', 'Cancelled'], 'the statuses in English');
-  check(await options(english, 'step'), ['All stages', 'Waiting for the sales manager\'s approval', 'Waiting for finance approval', 'In manufacturing', 'In manufacturing · Core and Connector', 'Waiting for delivery'], 'the steps in English');
+  check(await options(english, 'step'), ['All stages', 'Waiting for your approval', 'Waiting for the sales manager\'s approval', 'Waiting for finance approval', 'In manufacturing', 'In manufacturing · Core and Connector', 'Waiting for delivery'], 'the steps in English');
   check((await options(english, 'member'))[0], 'All sales reps', 'the requesters\' first choice in English (the names are data)');
   await select(english, 'step').selectOption({label: 'In manufacturing · Core and Connector'});
   await input(english, 'query').fill('١١٧');

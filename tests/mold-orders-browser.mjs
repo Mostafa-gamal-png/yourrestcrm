@@ -97,6 +97,8 @@ try {
     if (await more.isVisible()) { await more.click(); await page.locator('.mobile-overflow-pages button[data-page="mold-requests"]').click(); await page.locator('.mobile-navigation-sheet').waitFor({state: 'detached'}); }
     else await page.locator('button.nav-item', {hasText: /طلبات تصنيع القوالب|Mold requests/}).first().click();
     if (tab === 'pending') { await page.locator('.mold-pending-list').waitFor(); return page; }
+    // The tabs (whoever approves: the sales managers, and since 2026-12-14 the administrator) and the filters both come with the data.
+    await page.locator('.mold-page .mold-tabs, .mold-page .mold-filters').first().waitFor();
     if (await page.locator('.mold-tabs').count()) await page.locator('.mold-tabs [role="tab"]').nth(1).click();
     await page.locator('.mold-page .mold-filters').waitFor();
     await page.locator('.mold-order-card').first().waitFor();
