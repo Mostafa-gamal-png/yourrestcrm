@@ -74,27 +74,39 @@ const point = (stopId, capturedAt, where, accuracy) => db.prepare('INSERT INTO c
 const visit = (id, values) => record(id, 'activity', {type: 'visit', date: '2026-12-10', ...values});
 
 // From the confirmed arrival (10:10) to the last accurate reading inside (10:40): 30 minutes.
-stop('stop-arrival', '2026-12-10', at('10:00'), at('10:50'), 'interrupted', data({arrivalAt: at('10:10'), durationUncertain: true}));
+stop('stop-arrival', '2026-12-10', at('10:00'), at('10:50'), 'interrupted', data({arrivalAt: at('10:10'), durationUncertain: true, events: [{type: 'selected', at: at('10:00')}, {type: 'interrupted', at: at('10:50'), reason: 'customer_changed'}]}));
 point('stop-arrival', at('10:05'), FAR, 10); point('stop-arrival', at('10:12'), NEAR, 10); point('stop-arrival', at('10:40'), NEAR, 15); point('stop-arrival', at('10:45'), NEAR, 200);
 visit('v-arrival', {journeyStopId: 'stop-arrival', timingSource: 'journey', startedAt: at('10:10'), endedAt: ''});
 // From the first accurate reading inside (11:04) to the last (11:12): 8 minutes, the case of the screenshot's kind.
-stop('stop-first-inside', '2026-12-10', at('11:00'), at('11:13'), 'interrupted', data());
+stop('stop-first-inside', '2026-12-10', at('11:00'), at('11:13'), 'interrupted', data({events: [{type: 'selected', at: at('11:00')}, {type: 'interrupted', at: at('11:13'), reason: 'customer_changed'}]}));
 point('stop-first-inside', at('11:02'), FAR, 60); point('stop-first-inside', at('11:04'), NEAR, 20); point('stop-first-inside', at('11:12'), NEAR, 30);
 visit('v-first-inside', {journeyStopId: 'stop-first-inside', timingSource: 'journey', startedAt: '', endedAt: ''});
 // One reading inside only: no estimate.
-stop('stop-one', '2026-12-10', at('12:00'), at('12:30'), 'interrupted', data());
+stop('stop-one', '2026-12-10', at('12:00'), at('12:30'), 'interrupted', data({events: [{type: 'selected', at: at('12:00')}, {type: 'interrupted', at: at('12:30'), reason: 'tracking_window_ended'}]}));
 point('stop-one', at('12:10'), NEAR, 10); point('stop-one', at('12:20'), FAR, 10);
 visit('v-one', {journeyStopId: 'stop-one', timingSource: 'journey', startedAt: '', endedAt: ''});
 // Inaccurate readings only: no estimate.
-stop('stop-blurred', '2026-12-10', at('13:00'), at('13:30'), 'interrupted', data());
+// A reason that is not a plain word is never printed: «unknown».
+stop('stop-blurred', '2026-12-10', at('13:00'), at('13:30'), 'interrupted', data({events: [{type: 'selected', at: at('13:00')}, {type: 'interrupted', at: at('13:30'), reason: 'SECRET reason <b>'}]}));
 point('stop-blurred', at('13:05'), NEAR, 76); point('stop-blurred', at('13:15'), NEAR, 90);
 // No factory location: no estimate.
-stop('stop-unlocated', '2026-12-10', at('14:00'), at('14:30'), 'interrupted', data(), false);
+stop('stop-unlocated', '2026-12-10', at('14:00'), at('14:30'), 'interrupted', data({events: [{type: 'selected', at: at('14:00')}, {type: 'interrupted', at: at('14:30'), reason: 'manual_end'}]}), false);
 point('stop-unlocated', at('14:05'), NEAR, 10); point('stop-unlocated', at('14:15'), NEAR, 10);
 // An earlier day never closed (state still «onsite»): an incomplete record, estimated 20 minutes.
 stop('stop-unclosed', '2026-12-11', at('09:00', '2026-12-11'), null, 'onsite', data({arrivalAt: at('09:05', '2026-12-11')}));
 point('stop-unclosed', at('09:06', '2026-12-11'), NEAR, 10); point('stop-unclosed', at('09:25', '2026-12-11'), NEAR, 10);
 visit('v-unclosed', {journeyStopId: 'stop-unclosed', timingSource: 'journey', startedAt: at('09:05', '2026-12-11'), endedAt: ''});
+// Readings before the customer was chosen only: none in the window.
+stop('stop-early', '2026-12-10', at('16:00'), at('16:20'), 'interrupted', data({events: [{type: 'selected', at: at('16:00')}, {type: 'interrupted', at: at('16:20'), reason: 'customer_changed'}]}));
+point('stop-early', at('15:50'), NEAR, 10); point('stop-early', at('15:55'), NEAR, 10);
+// Accurate readings 100 m away whose 70 m circle reaches past 150 m.
+const HUNDRED = {latitude: 24.5009, longitude: 46.5};
+stop('stop-circle', '2026-12-10', at('17:00'), at('17:40'), 'interrupted', data({events: [{type: 'selected', at: at('17:00')}, {type: 'interrupted', at: at('17:40'), reason: 'day_ended'}]}));
+point('stop-circle', at('17:10'), HUNDRED, 70); point('stop-circle', at('17:20'), HUNDRED, 70);
+// Accurate readings about 600 m away.
+const SIX_HUNDRED = {latitude: 24.5054, longitude: 46.5};
+stop('stop-far', '2026-12-10', at('18:00'), at('18:10'), 'interrupted', data({events: [{type: 'selected', at: at('18:00')}, {type: 'interrupted', at: at('18:10'), reason: 'customer_changed'}]}));
+point('stop-far', at('18:02'), SIX_HUNDRED, 10); point('stop-far', at('18:08'), FAR, 10);
 // Completed: a confirmed departure, never estimated.
 stop('stop-done', '2026-12-10', at('15:00'), at('15:40'), 'completed', data({arrivalAt: at('15:05'), departureAt: at('15:35'), durationSeconds: 1800}));
 point('stop-done', at('15:06'), NEAR, 10); point('stop-done', at('15:30'), NEAR, 10);
@@ -112,14 +124,20 @@ process.env.ESTIMATE_DIAG_DATABASE = file; process.env.ESTIMATE_DIAG_NOW = '2026
 const report = run(), printed = JSON.stringify(report);
 eq(report.readOnly, true, 'the report says it read only');
 eq(report.today, '2026-12-14', 'today is the day in Riyadh');
-eq(report.stops, {total: 8, firstDate: '2026-12-10', lastDate: '2026-12-14', openToday: 1, completed: 1, interruptedAfterDeparture: 0, incomplete: 6, incompleteClosed: 5, incompleteDayEndedUnclosed: 1, unreadable: 0,
-  incompleteWithoutFactoryLocation: 1, estimated: 3, estimatedFromArrival: 2, estimatedFromFirstInside: 1, notEstimatedFewerThanTwoInside: 2, notEstimatedZeroSeconds: 0, incompleteWithArrival: 2}, 'the stops by kind');
+eq(report.stops, {total: 11, firstDate: '2026-12-10', lastDate: '2026-12-14', openToday: 1, completed: 1, interruptedAfterDeparture: 0, incomplete: 9, incompleteClosed: 8, incompleteDayEndedUnclosed: 1, unreadable: 0,
+  incompleteWithoutFactoryLocation: 1, estimated: 3, estimatedFromArrival: 2, estimatedFromFirstInside: 1, notEstimatedFewerThanTwoInside: 5, notEstimatedZeroSeconds: 0, incompleteWithArrival: 2}, 'the stops by kind');
 eq(report.estimateMinutes, {min: 8, median: 20, p90: 30, max: 30, buckets: {under5: 0, from5to15: 1, from15to30: 1, from30to60: 1, over60: 0}}, 'the estimated minutes');
-eq(report.byMonth, {'2026-12': {incomplete: 6, estimated: 3}}, 'by month');
+eq(report.byMonth, {'2026-12': {incomplete: 9, estimated: 3}}, 'by month');
+eq(report.confirmedMinutes, {count: 1, median: 30, p90: 30, max: 30}, 'the confirmed durations of the completed stops');
+eq(report.estimateEndToCloseMinutes, {count: 2, median: 1, p90: 10, max: 10}, 'from the estimate\'s end to the close');
+eq(report.selectedToCloseMinutes, {count: 8, median: 30, p90: 50, max: 50}, 'from choosing the customer to the close of an incomplete stop');
+eq(report.closeReasons, {customer_changed: 4, tracking_window_ended: 1, unknown: 1, manual_end: 1, never_closed: 1, day_ended: 1}, 'why the incomplete stops closed');
+eq(report.closeReasonsNotEstimated, {tracking_window_ended: 1, unknown: 1, customer_changed: 2, day_ended: 1}, 'why the located ones with no estimate closed');
+eq(report.whyNoEstimate, {noReadingsInWindow: 1, noAccurateReading: 1, oneReadingInside: 1, accurateWithin150ButCircleTooWide: 1, nearestAccurate150to300m: 0, nearestAccurate300to1000m: 1, nearestAccurate1to5km: 0, nearestAccurateOver5km: 0}, 'why there is no estimate');
 eq(report.visits, {recorded: 7, linkedToStop: 6, linkedWithConfirmedEnd: 1, linkedWithoutEnd: 4, linkedWithoutEndShowingEstimate: 3, linkedWithoutEndStillNoDuration: 1, linkedToOpenStopToday: 1, linkedWithoutEndOnDepartedStop: 0, linkedStopMissing: 0}, 'the visits by kind');
-eq(report.readings, {ofIncompleteStops: 13, ofIncompleteStopsLinkedToVisits: 11, maxOnOneIncompleteStop: 4, accurateInsideOfEstimatedStops: 6, allStops: 19}, 'the readings');
-ok(report.verdict.includes('INCOMPLETE STOPS 6 (ESTIMATED 3)') && report.verdict.includes('VISITS WITHOUT A CONFIRMED END 4 (WOULD SHOW AN ESTIMATE 3)'), 'the verdict line');
-for (const secret of ['SECRET-REP-NAME', 'SECRET-CUSTOMER-NAME', 'rep-1', 'rep-2', 'cust-1', 'stop-', 'v-', '24.5', '46.5', 'example.test']) ok(!printed.includes(secret), 'nothing printed names ' + secret);
+eq(report.readings, {ofIncompleteStops: 19, ofIncompleteStopsLinkedToVisits: 11, maxOnOneIncompleteStop: 4, accurateInsideOfEstimatedStops: 6, allStops: 25}, 'the readings');
+ok(report.verdict.includes('INCOMPLETE STOPS 9 (ESTIMATED 3)') && report.verdict.includes('MEDIAN MINUTES: ESTIMATE 20, CONFIRMED 30, ESTIMATE END TO CLOSE 1') && report.verdict.includes('VISITS WITHOUT A CONFIRMED END 4 (WOULD SHOW AN ESTIMATE 3)'), 'the verdict line');
+for (const secret of ['SECRET-REP-NAME', 'SECRET-CUSTOMER-NAME', 'rep-1', 'rep-2', 'cust-1', 'stop-', 'v-', '24.5', '46.5', 'example.test', 'SECRET reason']) ok(!printed.includes(secret), 'nothing printed names ' + secret);
 eq(digest(), before, 'the database is unchanged');
 
 console.log(`diagnose estimated-duration: ${checks} checks passed (${compared} stops compared with lib/journeys.ts)`);
