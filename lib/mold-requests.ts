@@ -95,7 +95,7 @@ export type MoldStatusName='received'|'confirmed'|'in_production'|'produced'|'de
 export type MoldSpecs={description:string;core:string;vibrators:number|null;model:string;halfBlock:string;moldWidth:number|null;gelbaSize:number|null;moldNo:string;quantity:number|null;designUrl:string;notes:string};
 export type MoldWaitingStep=typeof MOLD_WAITING_STEPS[number];
 /** The approvals as production reports them: when each was given (null: not yet); by whom, for the sales manager's given in the CRM. */
-export type MoldApprovals={required:boolean;sales:{at:string|null;by?:string;termsAccepted?:true}|null;production:{at:string|null}|null;admin:{at:string|null}|null};
+export type MoldApprovals={required:boolean;sales:{at:string|null;by?:string;termsAccepted?:true;onBehalf?:true}|null;production:{at:string|null}|null;admin:{at:string|null}|null};
 export type MoldDesignKind='pdf'|'image'|'other';
 /** What a file of a request is: a design file, the quotation's or the PO's (the second update of 2026-11-03). */
 export type MoldFileCategory='design'|'quote'|'po';
@@ -919,6 +919,19 @@ export const MOLD_PAYMENT_TERMS_TITLE:[string,string]=['طريقة الدفع ا
 export const MOLD_PAYMENT_TERMS_REQUIRED_TEXT:[string,string]=['اختر طريقة الدفع المتفق عليها','Choose the agreed payment terms'];
 export const MOLD_TERMS_ACCEPT_TEXT:[string,string]=[MOLD_TERMS_ACCEPT,'Manufacturing is approved on the payment terms stated at receipt'];
 export const MOLD_TERMS_ACCEPTED_TEXT:[string,string]=['وافق على شروط الدفع','Accepted the payment terms'];
+/** Approved in the products application on the sales manager's behalf (2026-12-14, approvals.sales.onBehalf): its step reads this, with
+ *  no name (the wording the owner chose). */
+export const MOLD_SALES_ON_BEHALF_TEXT:[string,string]=['اعتُمد نيابةً عن مدير المبيعات','Approved on behalf of the sales manager'];
+/** What an approval's step says once given: «تم» and the moment; for the sales manager's, who gave it from the CRM (by) and the payment
+ *  terms acknowledged. One given on the sales manager's behalf in the products application (onBehalf, 2026-12-14) reads «اعتُمد نيابةً عن
+ *  مدير المبيعات · <the moment>», never with a name. '' while it is not given. */
+export function moldApprovalGivenText(step:'sales'|'production'|'admin',approvals:Pick<MoldApprovals,'sales'|'production'|'admin'>,say:(ar:string,en:string)=>string,stamp:(at:string)=>string){
+ const given=approvals[step];
+ if(!given)return '';
+ const sales=step==='sales'?approvals.sales:null,onBehalf=sales?.onBehalf===true;
+ return (onBehalf?say(...MOLD_SALES_ON_BEHALF_TEXT):say('تم','Done'))+(given.at?' · '+stamp(given.at):'')+(sales?.by&&!onBehalf?' · '+sales.by:'')
+  +(sales?.termsAccepted?' · '+say(...MOLD_TERMS_ACCEPTED_TEXT):'');
+}
 /** A cancellation answered with the request not cancelled: production had restored it and this reason was used already (2026-11-03). */
 export const MOLD_SAME_REASON_TEXT:[string,string]=['أعاد مدير الإنتاج الطلب؛ لإلغائه مرة أخرى اكتب سببًا جديدًا','The production manager restored the request; to cancel it again, write a new reason'];
 /** Why a request is active again after a cancellation (a stored error with code `restored`), in the representative's words; '' for any

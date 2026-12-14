@@ -198,6 +198,13 @@ const salesman = {crmMemberId: 'mem-1', name: 'أنور عبد الحكيم', em
   eq([chain.waitingStep, chain.waitingSince, chain.approvals], ['production', '2026-11-01T15:10:00+03:00', {required: true, sales: {at: '2026-11-01T15:10:00+03:00', by: 'manager@yourrest.org (مدير)'}, production: null, admin: null}], 'where it waits, since when, and the approvals given');
   eq(moldStatusObject({...raw, waitingStep: 'lunch', approvals: {sales: null}}).waitingStep, null, 'an unknown step is not shown; approvals without required are not read');
   eq(moldStatusObject({...raw, approvals: {required: false, sales: null, production: null, admin: null}}).approvals.required, false, 'a historical request needs no approval');
+  // Approved in the products application on the sales manager's behalf (2026-12-14, onBehalf true, no by): read as such and never with a
+  // name, a name sent with it anyway included; only true counts; the acknowledgement of the terms is kept beside it.
+  const behalf = sales => moldStatusObject({...raw, status: 'received', editable: true, waitingStep: 'production', approvals: {required: true, sales, production: null, admin: null}}).approvals.sales;
+  eq([behalf({at: '2026-12-14T10:00:00+03:00', onBehalf: true}), behalf({at: '2026-12-14T10:00:00+03:00', by: 'someone@yourrest.org', onBehalf: true, termsAccepted: null}),
+    behalf({at: '2026-12-14T10:00:00+03:00', by: 'manager@yourrest.org', onBehalf: 'true'}), behalf({at: '2026-12-14T10:00:00+03:00', onBehalf: false}), behalf({at: '2026-12-14T10:00:00+03:00', onBehalf: true, termsAccepted: true})],
+    [{at: '2026-12-14T10:00:00+03:00', onBehalf: true}, {at: '2026-12-14T10:00:00+03:00', onBehalf: true}, {at: '2026-12-14T10:00:00+03:00', by: 'manager@yourrest.org'}, {at: '2026-12-14T10:00:00+03:00'},
+      {at: '2026-12-14T10:00:00+03:00', termsAccepted: true, onBehalf: true}], 'the sales approval given on the sales manager\'s behalf: no name kept, only true counts, the terms kept');
   eq(moldApprovalBody({id: 'rec-9f3a', action: 'approve', by: {name: ' مدير  المبيعات ', email: 'manager@yourrest.org'}}), {crmRequestId: 'rec-9f3a', action: 'approve', by: {name: 'مدير المبيعات', email: 'manager@yourrest.org'}}, 'the approval body');
   eq(moldApprovalBody({id: 'r', action: 'withdraw', by: {name: 'm', email: 'bad'}}).by, {name: 'm'}, 'a bad email is left out');
   eq(moldApprovalBody({orderNo: 101, action: 'approve', by: {name: 'm'}}), {orderNo: 101, action: 'approve', by: {name: 'm'}}, 'a request registered in production: by its orderNo');
@@ -656,6 +663,14 @@ const salesman = {crmMemberId: 'mem-1', name: 'أنور عبد الحكيم', em
   const easternAdmin = ids => ({me: member('ownerEast', 'admin', '', 'eastern'), members: team, regionCustomerIds: new Set(ids)});
   same([['repA', 'east'], ['repA', 'west'], ['cs', 'west']].map(([memberId, customerId]) => lib.moldApprovesRequest(asked(memberId, customerId), easternAdmin(['east']))), [true, false, false], 'an administrator of some regions: within them only');
   same([lib.moldPermissions(waitingRow, member('owner', 'admin', '', 'all')).approve, lib.moldPermissions(waitingRow, member('supA', 'supervisor', 'sm')).approve], [true, false], 'the view offers the administrator the approval');
+  // What a given approval's step says (2026-12-14): «تم», the moment, who gave it from the CRM, the terms; one given on the sales manager's
+  // behalf in the products application «اعتُمد نيابةً عن مدير المبيعات · <the moment>», with no name even if one came.
+  const arabic = (...pair) => pair[0], english = (...pair) => pair[1], bracket = iso => '[' + iso + ']', when = '2026-12-14T10:00:00+03:00';
+  const steps = (sales, say = arabic) => ['sales', 'production', 'admin'].map(step => lib.moldApprovalGivenText(step, {sales, production: {at: when}, admin: null}, say, bracket));
+  same(steps({at: when, by: 'sm@yourrest.org (sm)', termsAccepted: true}), ['تم · [' + when + '] · sm@yourrest.org (sm) · وافق على شروط الدفع', 'تم · [' + when + ']', ''], 'from the CRM: done, when, by whom, the terms; not given: nothing');
+  same(steps({at: when, onBehalf: true}), ['اعتُمد نيابةً عن مدير المبيعات · [' + when + ']', 'تم · [' + when + ']', ''], 'on the sales manager\'s behalf: the owner\'s words and the moment, no name');
+  same(steps({at: when, onBehalf: true, by: 'someone@yourrest.org'})[0], 'اعتُمد نيابةً عن مدير المبيعات · [' + when + ']', 'on his behalf with a name anyway: still no name');
+  same([steps({at: when, onBehalf: true}, english)[0], steps({at: null, onBehalf: true})[0], steps({at: when})[0]], ['Approved on behalf of the sales manager · [' + when + ']', 'اعتُمد نيابةً عن مدير المبيعات', 'تم · [' + when + ']'], 'in English; with no moment; a CRM approval with no name as before');
 }
 
 // ---- the customers route: the CRM's list, the cities as the production sheet writes them

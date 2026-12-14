@@ -207,7 +207,7 @@ function quotePoPart(row, quotePo) {
  *  numbering (2026-11-05) adds requestRef (orderNo is null until production approves). */
 function statusObjectOf(row, quotePo, refs = false, freeCustomers = false, nov10 = false) {
   const status = derive(row), a = row.approvals;
-  const approvals = {required: !a.legacy, ...Object.fromEntries(APPROVAL_STEPS.map(step => [step, a[step] ? {at: a[step].at, ...(a[step].via === 'crm' ? {by: a[step].by} : {}), ...(nov10 && step === 'sales' ? {termsAccepted: a[step].termsAccepted ?? null} : {})} : null]))};
+  const approvals = {required: !a.legacy, ...Object.fromEntries(APPROVAL_STEPS.map(step => [step, a[step] ? {at: a[step].at, ...(a[step].via === 'crm' ? {by: a[step].by} : {}), ...(nov10 && step === 'sales' ? {termsAccepted: a[step].termsAccepted ?? null} : {}), ...(a[step].onBehalf ? {onBehalf: true} : {})} : null]))};
   const {designFiles, ...numbers} = quotePoPart(row, quotePo);
   return {crmRequestId: row.crmRequestId, orderNo: row.orderNo, ...(refs ? {requestRef: row.requestRef} : {}), status, editable: status === 'received', moldSerial: row.moldSerial, productionDate: row.productionDate, stages: structuredClone(row.stages),
     stagesDone: STAGES.filter(key => row.stages[key].done).length, stagesTotal: STAGES.length, delivered: row.delivered, deliveryDate: row.deliveryDate,
@@ -638,9 +638,11 @@ export async function startProductsMock({secret = 'mock-shared-secret-for-tests-
     },
     /** An approval given in the production app (production, or the system administrator; the sales manager's too, outside the CRM),
      *  by the request's crmRequestId, requestRef or number. With the new numbering production's approval numbers the request. */
-    approve(key, step, by = 'staff@yourrest.org') {
+    approve(key, step, by = 'staff@yourrest.org', {onBehalf = false} = {}) {
       const row = find(key); if (!row) throw new Error('no such request: ' + key);
-      row.approvals[step] = {by, at: riyadh()}; if (state.refs && step === 'production') numberIt(row); touch(row);
+      // onBehalf (2026-12-14): the sales step given in the products application by whoever may approve on the sales manager's behalf;
+      // its status then carries onBehalf true and no by, as the products application sends it.
+      row.approvals[step] = {by, at: riyadh(), ...(onBehalf && step === 'sales' ? {onBehalf: true} : {})}; if (state.refs && step === 'production') numberIt(row); touch(row);
       return statusObject(row);
     },
     /** Production work on a request: marks stages done (with dates), a serial, a production date, delivery. confirmed: the three

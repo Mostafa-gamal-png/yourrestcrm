@@ -777,10 +777,10 @@ function designFilesOf(value, category = 'design') {
   return out;
 }
 /** The approvals as the status object carries them: when each was given (null: not yet) and, for the sales manager's approval given
- *  in the CRM only, by whom. required false: a historical request that needs none. null when production sent none (an older app). */
+ *  in the CRM only, by whom; one given on his behalf in the products application says so (onBehalf, 2026-12-14) and has no name. required false: a historical request that needs none. null when production sent none (an older app). */
 function approvalsOf(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.required !== 'boolean') return null;
-  /** @type {{required: boolean, sales: {at: string|null, by?: string}|null, production: {at: string|null}|null, admin: {at: string|null}|null}} */
+  /** @type {{required: boolean, sales: {at: string|null, by?: string, termsAccepted?: true, onBehalf?: true}|null, production: {at: string|null}|null, admin: {at: string|null}|null}} */
   const out = {required: value.required, sales: null, production: null, admin: null};
   for (const step of MOLD_APPROVAL_STEPS) {
     const given = value[step];
@@ -789,6 +789,9 @@ function approvalsOf(value) {
     if (step === 'sales' && typeof given.by === 'string' && given.by.trim()) out.sales = {at: out.sales.at, by: given.by.trim().slice(0, 200)};
     // 2026-11-10: the sales manager acknowledged the payment terms (approvals.sales.termsAccepted of the updated application).
     if (step === 'sales' && given.termsAccepted === true) out.sales = {...out.sales, termsAccepted: true};
+    // 2026-12-14: given in the products application by someone allowed to approve on the sales manager's behalf (onBehalf true, no by):
+    // shown «اعتُمد نيابةً عن مدير المبيعات» with no name, so a name sent with it anyway is not kept.
+    if (step === 'sales' && given.onBehalf === true) out.sales = {at: out.sales.at, ...(out.sales.termsAccepted ? {termsAccepted: true} : {}), onBehalf: true};
   }
   return out;
 }

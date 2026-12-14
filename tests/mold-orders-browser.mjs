@@ -65,7 +65,8 @@ try {
   mock.registerLegacy({customerName: 'مصنع الشيت القديم', customerErpCode: 'OLD-1', salesmanName: 'مندوب قديم', requestedAt: '2026-10-20T06:00:00.000Z', description: 'قالب من الشيت', moldSerial: 'YR-SHEET-07'});
   const [, , making] = O[0];
   making.paymentTerms = 'advance_credit_limit';
-  for (const step of ['sales', 'production', 'admin']) mock.approve(making.requestRef, step);
+  // Its sales step was given in the products application on the sales manager's behalf (2026-12-14: onBehalf, no name).
+  for (const step of ['sales', 'production', 'admin']) mock.approve(making.requestRef, step, 'deputy@yourrest.org', {onBehalf: step === 'sales'});
   Object.assign(making, {moldSerial: '049 / 050', stages: {...making.stages, laserCutting: {done: true, at: '2026-11-11'}, box: {done: true, at: '2026-11-12'}}});
   mock.cancelHere(O[2][2].requestRef);
   const file = mock.addProductionFile(making.requestRef, {name: 'تصميم الإنتاج المباشر.pdf', bytes: Buffer.from('%PDF-1.4 production drawing of the order')});
@@ -166,6 +167,9 @@ try {
   const facts = Object.fromEntries(await sheet.locator('.mold-facts > div').evaluateAll(rows => rows.map(row => [row.querySelector('dt').textContent, row.querySelector('dd').textContent])));
   ok(/^\d+$/.test(facts['رقم أمر الإنتاج']) && facts['حالة الإنتاج'] === 'قيد التصنيع' && facts['السريال'] === '049 / 050' && facts['المندوب'] === 'أحمد العتيبي' && facts['كود العميل'] === 'ERP-501' && facts['عنوان التسليم'] === 'المنطقة الصناعية الثانية' && facts['رقم القالب'] === 'P-77' && facts['الكمية'] === '3' && facts['الدفع'] === 'آجل' && facts['التسليم'] === 'لم يُسلَّم' && facts['سجّله في الإنتاج'] === 'staff@yourrest.org', 'its facts and specifications: ' + JSON.stringify(facts));
   check([await sheet.locator('.mold-approvals li[data-done="true"]').count(), await sheet.locator('.mold-stages li[data-done="true"]').count(), await sheet.locator('.mold-waiting').innerText().then(text => text.includes('في التصنيع'))], [3, 2, true], 'its three approvals, its two stages, where it waits');
+  const approvalLines = await sheet.locator('.mold-approvals li small').allInnerTexts();
+  ok(/^اعتُمد نيابةً عن مدير المبيعات · \d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}$/.test(approvalLines[0]) && approvalLines.slice(1).every(line => line.startsWith('تم · ')) && !approvalLines.join(' ').includes('deputy'),
+    'the sales step given on the sales manager\'s behalf: «اعتُمد نيابةً عن مدير المبيعات» and the moment, no name: ' + approvalLines.join(' | '));
   check(await sheet.locator('.mold-actions button, .mold-design-delete, input[type="file"]').count(), 0, 'no action: no edit, cancel, attach, delete, resend or approve');
   check(await sheet.locator('.mold-design-file .mold-design-name').allInnerTexts(), ['تصميم الإنتاج المباشر.pdf', 'عرض سعر.pdf'], 'its design file and its quotation\'s file');
   const href = await sheet.locator('.mold-design-file a[href*="design-file"]').first().getAttribute('href');
@@ -191,6 +195,7 @@ try {
   const words = await english.evaluate(() => [...document.querySelectorAll('.mold-order-card .mold-chip, .mold-order-card .mold-card-origin, .mold-order-card .mold-card-facts > span, .mold-order-sheet .mold-banner, .mold-order-sheet dt, .mold-order-sheet .mold-specs-note, .mold-order-sheet .mold-waiting strong, .mold-order-sheet .mold-approvals span, .mold-order-sheet .mold-design-title, .mold-filters [data-filter="source"]')]
     .map(element => element.cloneNode(true)).map(clone => { clone.querySelectorAll('b, bdi').forEach(data => data.remove()); return clone.textContent; }));
   check(words.filter(text => ARABIC.test(text)), [], 'no Arabic left in English (the names and values are data): ' + words.join(' | ').slice(0, 400));
+  check((await english.locator('.mold-order-sheet .mold-approvals li small').first().innerText()).replace(/ · .*$/, ''), 'Approved on behalf of the sales manager', 'on the sales manager\'s behalf, in English');
   await shot(english, '03-desktop-en-order-sheet');
   await english.context().close();
 

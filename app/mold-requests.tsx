@@ -6,7 +6,7 @@ import {Dialog,DialogContent,DialogTitle,DialogDescription} from '@/components/u
 import {useLanguage,direction,getLanguage,t} from '@/lib/i18n';
 import {definiteSubmitRejection,submitJson,SubmitError} from '@/lib/client-submit';
 import type {Member,Row} from '@/lib/crm';
-import {MOLD_ORDER_TEXT,moldOrdersUnreadableText,type MoldOrderView,MOLD_RETURNED_TEXT,moldReturnedName,type MoldReturned,MOLD_PAYMENT_TERMS_REQUIRED_TEXT,MOLD_PAYMENT_TERMS_TITLE,MOLD_TERMS_ACCEPT_TEXT,MOLD_TERMS_ACCEPTED_TEXT,moldPaymentTermsNames,type MoldPaymentTerms,MOLD_STAGES,MOLD_STAGE_NAMES,MOLD_CORES,MOLD_MODELS,MOLD_HALF_BLOCKS,MOLD_ADDRESS_TEXT,MOLD_DESIGN_FILE_PICKER_TITLE,MOLD_DESIGN_FILE_REQUIRED_TEXT,MOLD_PENDING_REFRESH_MS,MOLD_QUOTE_FILE_REQUIRED_TEXT,MOLD_QUOTE_PO_MISSING_ATTACH,MOLD_QUOTE_PO_MISSING_OTHERS,MOLD_QUOTE_PO_MISSING_PRODUCTION,MOLD_QUOTE_PO_MISSING_TEXT,MOLD_SAME_REASON_TEXT,MOLD_SIGNATURE_TEXT,moldApprovalNames,moldChangeRefused,moldErrorText,moldFieldNames,moldHeldTexts,MOLD_CUSTOMER_TEXT,MOLD_CITY_TEXT,MOLD_MOLD_NO_TEXT,moldCityText,moldOrderNoText,moldPaymentNames,moldPendingUnreadableText,moldPendingAgain,moldPendingKey,moldPendingTarget,moldRestoredText,moldSameCustomerTyped,moldSendingNames,moldStatusNames,moldWaitingNames,type MoldFileCategory,type MoldPayment,type MoldPendingAnswer,type MoldRequestView,type MoldRequestsAnswer,type MoldSignature,type MoldSpecs} from '@/lib/mold-requests';
+import {MOLD_ORDER_TEXT,moldOrdersUnreadableText,type MoldOrderView,MOLD_RETURNED_TEXT,moldReturnedName,type MoldReturned,MOLD_PAYMENT_TERMS_REQUIRED_TEXT,MOLD_PAYMENT_TERMS_TITLE,MOLD_TERMS_ACCEPT_TEXT,moldApprovalGivenText,moldPaymentTermsNames,type MoldPaymentTerms,MOLD_STAGES,MOLD_STAGE_NAMES,MOLD_CORES,MOLD_MODELS,MOLD_HALF_BLOCKS,MOLD_ADDRESS_TEXT,MOLD_DESIGN_FILE_PICKER_TITLE,MOLD_DESIGN_FILE_REQUIRED_TEXT,MOLD_PENDING_REFRESH_MS,MOLD_QUOTE_FILE_REQUIRED_TEXT,MOLD_QUOTE_PO_MISSING_ATTACH,MOLD_QUOTE_PO_MISSING_OTHERS,MOLD_QUOTE_PO_MISSING_PRODUCTION,MOLD_QUOTE_PO_MISSING_TEXT,MOLD_SAME_REASON_TEXT,MOLD_SIGNATURE_TEXT,moldApprovalNames,moldChangeRefused,moldErrorText,moldFieldNames,moldHeldTexts,MOLD_CUSTOMER_TEXT,MOLD_CITY_TEXT,MOLD_MOLD_NO_TEXT,moldCityText,moldOrderNoText,moldPaymentNames,moldPendingUnreadableText,moldPendingAgain,moldPendingKey,moldPendingTarget,moldRestoredText,moldSameCustomerTyped,moldSendingNames,moldStatusNames,moldWaitingNames,type MoldFileCategory,type MoldPayment,type MoldPendingAnswer,type MoldRequestView,type MoldRequestsAnswer,type MoldSignature,type MoldSpecs} from '@/lib/mold-requests';
 import {MOLD_CATEGORY_MAX_FILES,MOLD_LIMITS,MOLD_SHEET_CITIES,MOLD_USUAL,moldAddress,moldCancelReasonUsed,moldCity,moldCustomerName,moldErpCode,moldPayment,validateMoldSpecs} from '@/portable/mold-rules.mjs';
 import VoiceField from './voice-field';
 import MoldCustomerFields,{type MoldCustomerText,type MoldKeptCustomer} from './mold-customer-fields';
@@ -559,14 +559,15 @@ function MoldRequestSheet({view:initial,current,linkReady,quotePo=false,signs=fa
  </Sheet>;
 }
 
-/** The three approvals in order, each with when it was given (and, for the sales manager's, by whom); none for a historical request. */
+/** The three approvals in order, each with when it was given (and, for the sales manager's, by whom, or «اعتُمد نيابةً عن مدير المبيعات»
+ *  without a name when given on his behalf in the products application); none for a historical request. */
 function MoldApprovals({view,say}:{view:Pick<MoldRequestView,'remote'>;say:Say}){
  const approvals=view.remote?.approvals;
  if(!approvals?.required)return null;
  return <ol className="mold-approvals" aria-label={say('الاعتمادات','Approvals')}>{(['sales','production','admin'] as const).map(step=>{
   const given=approvals[step];
   return <li key={step} data-done={!!given}><BadgeCheck size={15} aria-hidden="true"/><span>{say('اعتماد ','Approval: ')+say(...moldApprovalNames[step])}</span>
-   <small>{given?say('تم','Done')+(given.at?' · '+stamp(given.at):'')+(step==='sales'&&approvals.sales?.by?' · '+approvals.sales.by:'')+(step==='sales'&&approvals.sales?.termsAccepted?' · '+say(...MOLD_TERMS_ACCEPTED_TEXT):''):say('لم يتم بعد','Not yet')}</small></li>;
+   <small>{given?moldApprovalGivenText(step,approvals,say,stamp):say('لم يتم بعد','Not yet')}</small></li>;
  })}</ol>;
 }
 
