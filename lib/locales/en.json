@@ -1137,6 +1137,8 @@
   "اكتب احتياج العميل": "Describe the customer's needs",
   "أدخل رقم التواصل": "Enter a phone number",
   "الطلب غير متاح": "Request unavailable",
+  "اعتماد طلبات القوالب لمدير المبيعات ومدير النظام": "Mold requests are approved by the sales manager and the system administrator",
+  "ملفات الطلبات بانتظار الاعتماد لمدير المبيعات ومدير النظام": "The files of requests waiting for approval are for the sales manager and the system administrator",
   "العملية محفوظة ببيانات مختلفة. حدّث الصفحة.": "This operation was saved with different data. Refresh the page.",
   "تسجيل الطلب متاح لخدمة العملاء ومدير النظام فقط": "Only customer service staff and administrators can create requests",
   "العميل خارج منطقتك المسموح بها": "This customer is outside your permitted region",

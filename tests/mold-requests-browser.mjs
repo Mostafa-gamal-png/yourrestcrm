@@ -297,6 +297,19 @@ try {
   check([(await signedPending.locator('.mold-signature-view p').innerText()).startsWith('وقّع العميل: أ. منى'), await signedPending.locator('.mold-design-file[data-signature="true"] .mold-chip').innerText(), await sm.locator('.mold-pending', {hasText: 'مصنع مسجّل في الإنتاج'}).locator('.mold-signature-view').count()],
     [true, 'توقيع العميل', 0], '«طلبات بانتظار اعتمادي»: «وقّع العميل» on the CRM\'s signed request, none on one registered in production');
   await shot(sm, 'mold-pending-manager');
+  // The administrator approves in the sales manager's place (the owner, 2026-12-14: «مدير المبيعات نزل اجازة عايز اعمد القوالب مكانه ينفع
+  // كمدير نظام»): the same tab with the same requests, on a computer, on a phone of 320 px, and in English.
+  for (const [label, options] of [['desktop', {}], ['phone 320', {viewport: {width: 320, height: 720}, touch: true}], ['english', {language: 'en'}]]) {
+    const admin = await open('owner', options);
+    if (options.viewport) await goMoldsAnywhere(admin); else await goMolds(admin);
+    await admin.locator('.mold-pending', {hasText: 'مصنع مسجّل في الإنتاج'}).waitFor();
+    const tab = await admin.locator('.mold-tabs [aria-selected="true"]').innerText();
+    check([tab.startsWith(options.language === 'en' ? 'Waiting for my approval' : 'طلبات بانتظار اعتمادي'), await admin.locator('.mold-pending', {hasText: 'مصنع مسجّل في الإنتاج'}).count(), await admin.locator('.mold-pending', {hasText: 'مصنع east2 (عدّله الإنتاج)'}).count()],
+      [true, 1, 1], 'the administrator (' + label + ') opens on the requests waiting for approval, both kinds');
+    await noOverflow(admin, 'the administrator\'s waiting list (' + label + ')');
+    await shot(admin, 'mold-pending-admin-' + label.replace(' ', '-'));
+    await admin.context().close();
+  }
   // Registered in production meanwhile: the approval's answer reads the list again (the server keeps it a minute otherwise).
   const gone = mock.registerManual({customerName: 'مصنع اتمسح من الإنتاج', salesmanName: 'مندوب الإنتاج', createdBy: 'prod@yourrest.org', description: 'gone mold'});
   await approveIn(pendingCard);

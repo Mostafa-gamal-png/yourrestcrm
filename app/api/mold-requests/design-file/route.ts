@@ -5,7 +5,7 @@
 //  (moldDesignFilesView: a file the CRM deleted is never served, even while an older status lists it, nor one whose deletion is still on
 //  its way to production). A CRM file whose bytes the CRM keeps is served from the object store; any other is fetched from production
 //  with design-file.
-// ?crm=<crmRequestId>&file=<fileId>, ?ref=<requestRef>&file=<fileId>: the sales manager, for a request in their pending list as production
+// ?crm=<crmRequestId>&file=<fileId>, ?ref=<requestRef>&file=<fileId>: the sales manager or the administrator (2026-12-14), for a request in their pending list as production
 //  answers it now (the list's own rule, moldPendingFor: who asked and the regions; a list kept from before a failed call is not enough),
 //  the CRM's by its crmRequestId and one registered in production by its requestRef (the products update of 2026-11-05: no number until
 //  production approves), and a file that item lists (moldPendingQuery names the item so). ?order=<orderNo>&file=: the same for an item
@@ -91,7 +91,7 @@ async function answer(req:Request):Promise<Response>{try{
   entry=[...productionOrder.designFiles,...productionOrder.quoteFiles,...productionOrder.poFiles].find(file=>String(file.fileId)===key);
   if(!entry)throw new CRMError('الملف غير متاح',404);
  }else{
-  if(!canApproveMoldRequests(c.me))throw new CRMError('ملفات الطلبات بانتظار الاعتماد لمدير المبيعات',403);
+  if(!canApproveMoldRequests(c.me))throw new CRMError('ملفات الطلبات بانتظار الاعتماد لمدير المبيعات ومدير النظام',403);
   const orderNo=Number(order);
   if(order!==null&&(!/^\d{1,9}$/.test(order)||orderNo<1)||crm!==null&&!MOLD_ID.test(crm)||ref!==null&&!MOLD_REQUEST_REF.test(ref))throw new CRMError('حدد الملف');
   if(!link.ok)throw new CRMError('الربط مع الإنتاج غير مفعَّل',503);

@@ -322,7 +322,7 @@ export async function POST(req:Request){let objectKey='',blockKey='',pageKey='';
   return answer(saved.record_id,null);
  };
  if(input.action==='approve-order'||input.action==='withdraw-order'){
-  if(!canApproveMoldRequests(c.me))throw new CRMError('اعتماد طلبات القوالب لمدير المبيعات',403);
+  if(!canApproveMoldRequests(c.me))throw new CRMError('اعتماد طلبات القوالب لمدير المبيعات ومدير النظام',403);
   const approving=input.action==='approve-order',byNumber=input.orderNo!==undefined,orderNo=input.orderNo??null,ref=input.requestRef??null;
   const refusedTerms=approving?termsRefusal(input.termsAccepted):null;if(refusedTerms)throw refusedTerms;
   if([input.crmRequestId,input.requestRef,input.orderNo].filter(value=>value!==undefined).length!==1)throw new CRMError('حدد الطلب',400);
@@ -453,13 +453,13 @@ export async function POST(req:Request){let objectKey='',blockKey='',pageKey='';
    .bind(rowId,c.me.id,customer?.id||'',JSON.stringify(data),now,c.me.id,now,now,mutation,...permission.args,...held.args);
  }else{
   const row=await loadMoldRequest(c.db,input.id),approval=input.action==='approve'||input.action==='withdraw';
-  // A sales manager approves, or withdraws, exactly the requests «طلبات بانتظار اعتمادي» lists for them (moldApprovesRequest: customer
-  // service's too, which their list shows since 2026-11-19); anyone else reaches only what they may read (and is refused below).
+  // A sales manager, or the administrator (2026-12-14), approves, or withdraws, exactly the requests «طلبات بانتظار اعتمادي» lists for
+  // them (moldApprovesRequest: customer service's too, which their list shows since 2026-11-19); anyone else reaches only what they may read (and is refused below).
   if(!row||!(approval&&canApproveMoldRequests(c.me)?moldApprovesRequest(row,c):canReadMoldRequest(row,c)))throw new CRMError('الطلب غير متاح',404);
   const files=await loadMoldDesignFiles(c.db,'request_id=?',[row.id]),allowed=moldPermissions(row,c.me,files,moldApprovesRequest(row,c));rowId=row.id;
   if(approval){
    const approving=input.action==='approve';
-   if(!canApproveMoldRequests(c.me))throw new CRMError('اعتماد طلبات القوالب لمدير المبيعات',403);
+   if(!canApproveMoldRequests(c.me))throw new CRMError('اعتماد طلبات القوالب لمدير المبيعات ومدير النظام',403);
    const refusedTerms=approving&&input.action==='approve'?termsRefusal(input.termsAccepted):null;if(refusedTerms)throw refusedTerms;
    if(approving?!allowed.approve:!allowed.withdraw)throw new CRMError(row.cancelledAt?'الطلب ملغى':row.outbox||files.some(moldApprovalWaitsFor)?'في الطلب تغيير لم يصل إلى الإنتاج بعد؛ انتظر حتى يصل':approving?'الطلب ليس بانتظار اعتماد مدير المبيعات. حدّث الصفحة.':'لا يوجد اعتماد يمكن سحبه. حدّث الصفحة.',409);
    if(!link.ok)throw new CRMError('الربط مع الإنتاج غير مفعَّل',503);

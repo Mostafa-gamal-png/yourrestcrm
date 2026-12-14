@@ -119,7 +119,7 @@ const ordersCalls = mock => mock.state.calls.filter(call => call.route === 'orde
     check([(await download('sm', O.making.requestRef, files.making.fileId)).status, (await download('owner', O.legacy.requestRef, files.legacy.fileId)).status, (await download('csm', O.cs.requestRef, files.cs.fileId)).status, (await download('smAll', O.legacy.requestRef, files.legacy.fileId)).status],
       [200, 200, 200, 200], 'his sales manager, the administrator (a legacy order), the customer-service manager, the manager of every region: each an order of his list');
     res = await download('rep2', O.making.requestRef, files.making.fileId);
-    check([res.status, res.json().error], [403, 'ملفات الطلبات بانتظار الاعتماد لمدير المبيعات'], 'another representative: refused as before');
+    check([res.status, res.json().error], [403, 'ملفات الطلبات بانتظار الاعتماد لمدير المبيعات ومدير النظام'], 'another representative: refused as before');
     res = await download('sm2', O.making.requestRef, files.making.fileId);
     check([res.status, res.json().error], [404, 'الطلب لم يعد بانتظار اعتمادك. حدّث الصفحة.'], 'the other manager: neither in his list nor waiting for him, refused');
     res = await download('sm2', O.rep.requestRef, files.rep.fileId);

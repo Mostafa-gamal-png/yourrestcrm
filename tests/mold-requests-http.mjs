@@ -4,8 +4,8 @@
 // and who may change it; a repeated tap; edits while received; production starting first (409, the edit withdrawn); cancelling;
 // production unreachable (kept waiting on the §6 timetable, resend, the last known status with its reason); production without its
 // secret; a release without the link settings (sending off, the rest of the CRM unaffected); the secret never in a page or answer.
-// Since 2026-11-01: every role asks (customer service from its branch's customers), and the sales manager alone approves a request
-// waiting for them, or withdraws the approval until production approves (production's approval route, the approval chain).
+// Since 2026-11-01: every role asks (customer service from its branch's customers), and the sales manager (since 2026-12-14 the
+// administrator too, in his place) approves a request waiting for them, or withdraws the approval until production approves (production's approval route, the approval chain).
 // Since 2026-11-02: a request's city as the sheet writes it, customer names up to 200 characters, a request deleted in production read as
 // cancelled, the real reason when production refuses an approval (cancelled there, 404), and a request that waited through a restart
 // sent as soon as any page loads. And once sent (accepted, or an attempt that may have arrived) a request's data is edited by the
@@ -515,8 +515,26 @@ try {
   // ---- the sales manager approves; production and the administrator follow in their application
   const fourth = (await (await create('rep', 'east1', {description: 'fourth mold'})).json()).request;
   const can = async (who, id) => (await list(who)).requests.find(item => item.id === id)?.can;
-  check([(await can('sm', fourth.id)).approve, (await can('rep', fourth.id)).approve, (await can('owner', fourth.id)).approve, (await can('sup', fourth.id)).approve], [true, false, false, false], 'only the sales manager approves');
-  for (const who of ['rep', 'sup', 'owner']) check((await post(who, {action: 'approve', id: fourth.id})).status, 403, who + ' cannot approve');
+  // The administrator approves too since 2026-12-14 (the owner: «مدير المبيعات نزل اجازة عايز اعمد القوالب مكانه ينفع كمدير نظام»).
+  check([(await can('sm', fourth.id)).approve, (await can('rep', fourth.id)).approve, (await can('owner', fourth.id)).approve, (await can('sup', fourth.id)).approve], [true, false, true, false], 'the sales manager and the administrator approve');
+  for (const who of ['rep', 'sup']) {
+    res = await post(who, {action: 'approve', id: fourth.id});
+    check([res.status, (await res.json()).error], [403, 'اعتماد طلبات القوالب لمدير المبيعات ومدير النظام'], who + ' cannot approve');
+  }
+  // The administrator approves a request of the sales manager's team in his place (its manager active and covering it), production
+  // records it under the administrator's own name, and he withdraws it as the manager would.
+  const byAdmin = (await (await create('rep', 'east1', {description: 'approved by the administrator'})).json()).request;
+  const adminCalls = calls('approval');
+  res = await post('owner', {action: 'approve', id: byAdmin.id, termsAccepted: true});
+  body = await res.json();
+  check([res.status, body.request.remote.waitingStep, body.request.remote.approvals.sales.by, body.request.can.approve, body.request.can.withdraw, calls('approval') - adminCalls], [200, 'production', 'owner@yourrest.org (owner)', false, true, 1], 'the administrator approves a request of the sales manager\'s team');
+  check(JSON.parse(mock.state.calls.findLast(call => call.route === 'approval').body), {crmRequestId: byAdmin.id, action: 'approve', by: {name: 'owner', email: 'owner@yourrest.org'}}, 'production is asked with the administrator\'s name and email');
+  check((await app.db.prepare("SELECT actor FROM crm_audit WHERE record_id=? AND action='mold-request:approve'").bind(byAdmin.id).first()).actor, 'owner', 'audited under the administrator');
+  check([(await can('sm', byAdmin.id)).withdraw, (await can('sm', byAdmin.id)).approve], [true, false], 'the sales manager sees it approved and may withdraw it too');
+  body = await (await post('owner', {action: 'withdraw', id: byAdmin.id})).json();
+  check([body.request.remote.waitingStep, body.request.remote.approvals.sales, (await can('sm', byAdmin.id)).approve, (await can('owner', byAdmin.id)).approve], ['sales', null, true, true], 'the administrator withdraws it: back to the sales step for either of them');
+  check((await post('owner', {action: 'approve', id: byAdmin.id})).status, 200, 'approved again by the administrator');
+  for (const step of ['production', 'admin']) mock.approve(byAdmin.id, step);
   const approvals = calls('approval'), approveOnce = {action: 'approve', id: fourth.id, termsAccepted: true, requestId: crypto.randomUUID()};
   res = await as('sm')('/api/mold-requests', {method: 'POST', body: approveOnce});
   body = await res.json();
@@ -591,7 +609,9 @@ try {
   check([fifthListed.payment, fifthOwn.payment, waitingList.items.find(item => item.orderNo === manual.orderNo).payment], ['deferred', 'deferred', null], 'the sales manager\'s list carries each request\'s payment (null when production has none)');
   check(waitingList.items.map(item => [item.orderNo, item.source, item.inCrm]).filter(([orderNo]) => [manual.orderNo, fifth.remote.orderNo].includes(orderNo)), [[manual.orderNo, 'manual', false], [fifth.remote.orderNo, 'crm', true]], 'the sales manager sees both, the longest waiting first');
   check([waitingList.items.find(item => item.orderNo === manual.orderNo).enteredBy, waitingList.error], ['prod@yourrest.org', null], 'who entered it in production');
-  check([(await list('rep')).pending, (await list('owner')).pending, (await list('sup')).pending], [null, null, null], 'nobody else gets the list');
+  check([(await list('rep')).pending, (await list('sup')).pending, (await list('cs')).pending], [null, null, null], 'nobody else gets the list');
+  const ownerWaiting = (await list('owner')).pending;
+  check([ownerWaiting !== null, [manual.orderNo, fifth.remote.orderNo].every(orderNo => ownerWaiting.items.some(item => item.orderNo === orderNo))], [true, true], 'the administrator gets the list too, with what waits for the sales manager');
   check((await post('rep', {action: 'approve-order', orderNo: manual.orderNo})).status, 403, 'a representative cannot approve by order number');
   const byOrder = {action: 'approve-order', orderNo: manual.orderNo, termsAccepted: true, requestId: crypto.randomUUID()}, approvalCalls = calls('approval');
   res = await as('sm')('/api/mold-requests', {method: 'POST', body: byOrder});

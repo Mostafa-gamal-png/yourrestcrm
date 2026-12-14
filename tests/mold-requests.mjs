@@ -613,7 +613,8 @@ const salesman = {crmMemberId: 'mem-1', name: 'أنور عبد الحكيم', em
   same(approves('sm2', [['cs'], ['owner'], ['repB'], ['repA']]), [true, true, true, false], 'both managers of the region approve customer service\'s and the administrator\'s; each his own team\'s');
   same(approves('sm', [['sm', 'west'], ['repA', 'west'], ['cs', 'west']]), [false, false, false], 'never beyond his regions, his own included');
   same(approves('smAll', [['cs', 'west'], ['repA', 'west']], []), [true, false], 'a manager of every region: customer service\'s anywhere, never another manager\'s team');
-  same(['repA', 'supA', 'owner', 'csm'].map(who => lib.moldApprovesRequest(asked('cs'), reader(who))), [false, false, false, false], 'only a sales manager approves');
+  // The administrator approves as well since 2026-12-14 (below); nobody else does.
+  same(['repA', 'supA', 'csm', 'cs'].map(who => lib.moldApprovesRequest(asked('cs'), reader(who))), [false, false, false, false], 'a representative, a supervisor and customer service never approve');
   // Nobody is left to approve a team's request (production cannot give this approval): when the team's manager cannot approve it now
   // (deactivated, or the customer outside his regions: his regions changed, his team asked elsewhere, his own request elsewhere), every
   // sales manager of the customer's region does, as for a request in no team. The customers' regions come from the route's records.
@@ -643,6 +644,18 @@ const salesman = {crmMemberId: 'mem-1', name: 'أنور عبد الحكيم', em
   same(['smWest', 'smAll'].map(who => lib.moldApprovesRequest(asked('cs', ''), withRecords(who, []))), [false, true], 'a western manager does not reach an eastern customer service\'s request');
   same([reads('supA', [unlinked('repA')], []), reads('csm', [unlinked('cs')], []), reads('repA', [unlinked('repA')], []), reads('owner', [unlinked('repB')], [])], [[true], [true], [true], [true]], 'the supervisor, the customer-service manager, the requester and the administrator: as before');
   same(lib.moldRequestInRegion({memberId: 'repA', customerId: ''}, {...member('x', 'manager', '', 'western,eastern')}, reader('sm')), true, 'several regions: one shared is enough');
+  // ---- the administrator approves in the sales manager's place (the owner, 2026-12-14: «مدير المبيعات نزل اجازة عايز اعمد القوالب مكانه
+  // ينفع كمدير نظام», then «ابدأ وخليها على طول»): every request within their regions, a team's whose sales manager is active and covers it
+  // included, while what each sales manager approves and lists stays as it was. The administrator is never a team's manager.
+  same(lib.canApproveMoldRequests(member('owner', 'admin')), true, 'the administrator may approve');
+  same(approves('owner', everyone), everyone.map(() => true), 'the administrator approves every request of the region, each team\'s and customer service\'s');
+  same(['sm', 'sm2', 'owner'].map(who => lib.moldApprovesRequest(asked('repA'), withRecords(who))), [true, false, true], 'the active manager\'s own team: his and the administrator\'s, never the other manager\'s');
+  same(reads('sm', everyone), approves('sm', everyone), 'the sales manager\'s list is still exactly what he approves');
+  same([lib.moldApprovingManagerId(asked('repA'), withRecords('owner')), managerOf('underAdmin'), lib.moldApprovingManagerId(asked('underAdmin'), withRecords('owner'))], ['sm', '', ''], 'the administrator is never a team\'s manager');
+  same(approves('owner', [['repA', 'west'], ['cs', 'west'], unlinked('repB'), unlinked('ghost')], []), [true, true, true, true], 'an administrator of every region: anywhere, and a request for a customer not in the CRM');
+  const easternAdmin = ids => ({me: member('ownerEast', 'admin', '', 'eastern'), members: team, regionCustomerIds: new Set(ids)});
+  same([['repA', 'east'], ['repA', 'west'], ['cs', 'west']].map(([memberId, customerId]) => lib.moldApprovesRequest(asked(memberId, customerId), easternAdmin(['east']))), [true, false, false], 'an administrator of some regions: within them only');
+  same([lib.moldPermissions(waitingRow, member('owner', 'admin', '', 'all')).approve, lib.moldPermissions(waitingRow, member('supA', 'supervisor', 'sm')).approve], [true, false], 'the view offers the administrator the approval');
 }
 
 // ---- the customers route: the CRM's list, the cities as the production sheet writes them

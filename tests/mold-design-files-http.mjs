@@ -294,7 +294,8 @@ try {
   res = await download('sm', 'order=' + fifth.remote.orderNo + '&file=' + fifthFile.fileId);
   check([res.status, /لم يعد بانتظار اعتمادك/.test(res.text)], [404, true], 'an order no longer waiting for them: 404, even for a file it lists');
   check((await download('smw', 'order=' + manual.orderNo + '&file=' + manualFile.fileId)).status, 404, 'the other region\'s sales manager: 404');
-  for (const who of ['rep', 'sup', 'owner', 'cs']) check((await download(who, 'order=' + manual.orderNo + '&file=' + manualFile.fileId)).status, 403, who + ': by order number is the sales manager\'s only');
+  for (const who of ['rep', 'sup', 'cs']) check((await download(who, 'order=' + manual.orderNo + '&file=' + manualFile.fileId)).status, 403, who + ': by order number is the approvers\' only');
+  check((await download('owner', 'order=' + manual.orderNo + '&file=' + manualFile.fileId)).status, 200, 'the administrator, who approves in the sales manager\'s place (2026-12-14), downloads it from his list');
   check((await download(null, 'order=' + manual.orderNo + '&file=' + manualFile.fileId)).status, 401, 'anonymous by order: 401');
 
   // ---- the delete route against production's answers: 409 request_locked keeps the file with its reason and production's status;

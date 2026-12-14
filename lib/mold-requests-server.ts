@@ -636,8 +636,8 @@ let pendingCache:{at:string;items:MoldPendingItem[];unreadable:number}|null=null
 export function forgetPendingApprovals(){pendingCache=null;pendingFailure=null;}
 type PendingReader={me:Member;db:D1Database;members:Member[];regionCustomerIds:Set<string>;all?:readonly {id:string;kind:string;data:Record<string,unknown>}[]};
 /** The sales manager's «طلبات بانتظار اعتمادي»: the requests production holds at the sales step (the CRM's and those registered in
- * production) that this manager approves (the owner, 2026-11-03), each with its design files downloaded through the CRM; null for anyone
- * else. One of the CRM's own requests by the CRM's row (moldApprovesRequest: their own, their team's, or one whose requester is in no
+ * production) that this manager approves (the owner, 2026-11-03), each with its design files downloaded through the CRM; the
+ * administrator's (2026-12-14): every one within their regions (moldApprovesRequest); null for anyone else. One of the CRM's own requests by the CRM's row (moldApprovesRequest: their own, their team's, or one whose requester is in no
  * sales manager's team, such as customer service's, with its customer in their regions); another manager's team's is that manager's.
  * One registered in production by its customer's Yourrest number, within the manager's regions when they do not cover all, as before;
  * one for a customer the CRM does not hold (no number) for every sales manager (2026-12-09).

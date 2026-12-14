@@ -1,6 +1,7 @@
 // Mold manufacturing requests (طلبات تصنيع القوالب): what the screen and the server share. The contract rules live in
 // portable/mold-rules.mjs; this adds who may see and change a request, the shape the screen receives and the Arabic wording.
-// Every member asks for a mold for a customer they can see (the owner, 2026-11-01); the sales manager approves it here first, then
+// Every member asks for a mold for a customer they can see (the owner, 2026-11-01); the sales manager (or, since 2026-12-14, the
+// administrator) approves it here first, then
 // production and finance («اعتماد المالية», the third approval keyed `admin`, 2026-11-03) approve it in yourrest-products, which owns the
 // status. The representative chooses how the customer pays (cash or deferred, 2026-11-03), sent with the request. The representative attaches design
 // files to the request (2026-11-02): kept in the CRM, sent to production, and shown with production's own files to everyone who reads it.
@@ -365,8 +366,10 @@ export const canUseMoldRequests=(role:string)=>MOLD_ROLES.includes(role);
 export const canCreateMoldRequest=(me:Member)=>canUseMoldRequests(me.role);
 /** «الصلاحيات» (lib/permissions.ts): the page offers no edit or cancellation the administrator switched off (the route refuses them too). */
 const switchedOff=<T extends {edit:boolean;cancel:boolean;link?:boolean;correct?:boolean}>(can:T,me:Member):T=>({...can,edit:can.edit&&!cellRefused(me,'mold-requests','edit'),cancel:can.cancel&&!cellRefused(me,'mold-requests','delete'),...(can.link!==undefined?{link:can.link&&!cellRefused(me,'mold-requests','edit')}:{}),...(can.correct!==undefined?{correct:can.correct&&!cellRefused(me,'mold-requests','edit')}:{})});
-/** Only the sales manager approves in the CRM (the products contract leaves the choice to the CRM; the owner chose the sales manager). */
-export const canApproveMoldRequests=(me:Pick<Member,'role'>)=>me.role==='manager';
+/** Who approves in the CRM (the products contract leaves the choice to the CRM): the sales manager, as the owner chose, and since
+ *  2026-12-14 the administrator too, beside him and for good (the owner: «مدير المبيعات نزل اجازة عايز اعمد القوالب مكانه ينفع كمدير
+ *  نظام», then «ابدأ وخليها على طول»). Production records the approval under whoever gave it (moldApprovalBody's `by`). */
+export const canApproveMoldRequests=(me:Pick<Member,'role'>)=>me.role==='manager'||me.role==='admin';
 const SERVICE_ROLES=['customer_service','customer_service_manager'];
 
 /** all: the reader's customer records when the route loaded them (the customers' regions, for moldApprovingManagerId). */
@@ -426,7 +429,8 @@ export function canReadMoldRequest(row:Pick<MoldRequestRow,'memberId'|'customerI
  if(c.me.role==='customer_service_manager')return inRegion&&c.members.some(member=>member.id===row.memberId&&SERVICE_ROLES.includes(member.role)&&member.supervisorId===c.me.id);
  return false;
 }
-/** Which of the CRM's own requests a sales manager approves (the owner, 2026-11-03), decided on the CRM's row (who asked, for which
+/** Which of the CRM's own requests a sales manager approves (the owner, 2026-11-03), and the administrator (every one within their
+ *  regions, since 2026-12-14), decided on the CRM's row (who asked, for which
  *  customer): its customer is in their regions, and whoever asked is the manager, in their team, or in no sales manager's team at all
  *  (customer service, the administrator, a supervisor or representative whose chain reaches no sales manager), whom every sales manager
  *  of the customer's region approves. Another sales manager's own request, or their team's, is theirs. «طلبات بانتظار اعتمادي» lists
@@ -435,6 +439,10 @@ export function canReadMoldRequest(row:Pick<MoldRequestRow,'memberId'|'customerI
 export function moldApprovesRequest(row:Pick<MoldRequestRow,'memberId'|'customerId'>,c:Reader){
  if(!canApproveMoldRequests(c.me))return false;
  if(!moldRequestInRegion(row,c.me,c,{reader:true}))return false;
+ // The administrator approves every request within their regions (all, for an administrator of every region), a team's whose sales
+ // manager is active and covers it included: approving in his place is the point (2026-12-14). The administrator is never a team's
+ // manager (moldTeamManagerId), so what each sales manager approves and lists stays as it was.
+ if(c.me.role==='admin')return true;
  const manager=moldApprovingManagerId(row,c);
  return manager===c.me.id||manager==='';
 }
