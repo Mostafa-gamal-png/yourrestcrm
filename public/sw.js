@@ -3,7 +3,7 @@
 // Only a generated public shell and its exact, integrity-checked assets enter
 // Cache Storage. Private HTML, API responses, attachments and map tiles never do.
 const CACHE_PREFIX = 'yourrest-crm-offline-';
-const BUILD_REVISION = '25003c7b2bf2e74ec3aeb4de9a05736093b6e3a99b7f1a2feb6be2c3a3ebe098';
+const BUILD_REVISION = '09349b889676ec04230035d83ef203b535a3f65ec74d9ba8639a9afff250fdff';
 const CACHE_NAME = `${CACHE_PREFIX}${BUILD_REVISION}`;
 const MANIFEST_URL = '/offline-shell-manifest.json';
 const SHELL_URL = '/offline-app.html';
