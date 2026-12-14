@@ -56,9 +56,10 @@ function run(now = process.env.ESTIMATE_DIAG_NOW ? Date.parse(process.env.ESTIMA
       byMonth: {},
       visits: {recorded: 0, linkedToStop: 0, linkedWithConfirmedEnd: 0, linkedWithoutEnd: 0, linkedWithoutEndShowingEstimate: 0, linkedWithoutEndStillNoDuration: 0, linkedToOpenStopToday: 0, linkedWithoutEndOnDepartedStop: 0, linkedStopMissing: 0},
       readings: {ofIncompleteStops: 0, ofIncompleteStopsLinkedToVisits: 0, maxOnOneIncompleteStop: 0, accurateInsideOfEstimatedStops: 0, allStops: 0},
-      // Beside what the estimate gives: the confirmed durations of the completed stops, how long after the estimate's end the stop
+      // Beside what the estimate gives: the confirmed durations of the completed stops (durationSeconds, set only when not uncertain),
+      // their arrival to departure whatever the uncertainty, the confirmed arrival to the close, how long after the estimate's end the stop
       // was closed, and how long a customer stayed chosen before an incomplete stop was closed (minutes).
-      confirmedMinutes: null, estimateEndToCloseMinutes: null, selectedToCloseMinutes: null,
+      confirmedMinutes: null, completedSpanMinutes: null, arrivalToCloseMinutes: null, estimateEndToCloseMinutes: null, selectedToCloseMinutes: null,
       // Why an incomplete stop was closed (the reason of its last «interrupted» event; never_closed for an earlier day left open).
       closeReasons: {}, closeReasonsNotEstimated: {},
       // Why an incomplete stop with a factory location has no estimate, in this order: no reading between choosing the customer and
@@ -69,7 +70,8 @@ function run(now = process.env.ESTIMATE_DIAG_NOW ? Date.parse(process.env.ESTIMA
     const stops = db.prepare('SELECT id, date, snapshot, selected_at AS selectedAt, closed_at AS closedAt, state, data FROM crm_journey_stops ORDER BY date, selected_at').all();
     const pointsOf = db.prepare('SELECT captured_at AS capturedAt, latitude, longitude, accuracy FROM crm_journey_points WHERE stop_id = ?');
     report.readings.allStops = db.prepare('SELECT COUNT(*) AS n FROM crm_journey_points').get().n;
-    const byStop = new Map(), minutes = [], confirmed = [], endToClose = [], selectedToClose = [];
+    const byStop = new Map(), minutes = [], confirmed = [], completedSpan = [], arrivalToClose = [], endToClose = [], selectedToClose = [];
+    const span = (a, b) => { const ms = Date.parse(b) - Date.parse(a); return Number.isFinite(ms) && ms >= 0 ? ms / 60000 : null; };
     const count = (map, key) => { map[key] = (map[key] || 0) + 1; };
     for (const row of stops) {
       report.stops.total++;
@@ -80,7 +82,12 @@ function run(now = process.env.ESTIMATE_DIAG_NOW ? Date.parse(process.env.ESTIMA
       const stop = {...row, snapshot, data}, state = stopState(stop, today), month = String(row.date).slice(0, 7);
       const entry = {state, incomplete: false, estimated: null, departure: !!data.departureAt};
       byStop.set(row.id, entry);
-      if (state === 'completed') { report.stops.completed++; if (Number.isFinite(data.durationSeconds)) confirmed.push(data.durationSeconds / 60); continue; }
+      if (state === 'completed') {
+        report.stops.completed++;
+        if (Number.isFinite(data.durationSeconds)) confirmed.push(data.durationSeconds / 60);
+        const minutesOnSite = span(data.arrivalAt, data.departureAt); if (minutesOnSite !== null) completedSpan.push(minutesOnSite);
+        continue;
+      }
       if (state !== 'interrupted') { report.stops.openToday++; continue; }
       if (data.departureAt) { report.stops.interruptedAfterDeparture++; continue; }
       entry.incomplete = true;
@@ -91,6 +98,7 @@ function run(now = process.env.ESTIMATE_DIAG_NOW ? Date.parse(process.env.ESTIMA
       const reason = !row.closedAt ? 'never_closed' : interrupted && typeof interrupted.reason === 'string' && /^[a-z_]{1,40}$/.test(interrupted.reason) ? interrupted.reason : 'unknown';
       count(report.closeReasons, reason);
       if (row.closedAt && Date.parse(row.closedAt) >= Date.parse(row.selectedAt)) selectedToClose.push((Date.parse(row.closedAt) - Date.parse(row.selectedAt)) / 60000);
+      if (row.closedAt && data.arrivalAt) { const after = span(data.arrivalAt, row.closedAt); if (after !== null) arrivalToClose.push(after); }
       const months = report.byMonth[month] || (report.byMonth[month] = {incomplete: 0, estimated: 0});
       months.incomplete++;
       if (snapshot.latitude === null || snapshot.longitude === null || snapshot.latitude === undefined || snapshot.longitude === undefined) { report.stops.incompleteWithoutFactoryLocation++; continue; }
@@ -133,7 +141,7 @@ function run(now = process.env.ESTIMATE_DIAG_NOW ? Date.parse(process.env.ESTIMA
     const round = value => value === null ? null : Math.round(value * 10) / 10;
     Object.assign(report.estimateMinutes, {min: round(minutes[0] ?? null), median: round(median(minutes)), p90: round(percentile(minutes, 0.9)), max: round(minutes.at(-1) ?? null)});
     const summary = list => { const sorted = [...list].sort((a, b) => a - b); return {count: sorted.length, median: round(median(sorted)), p90: round(percentile(sorted, 0.9)), max: round(sorted.at(-1) ?? null)}; };
-    report.confirmedMinutes = summary(confirmed); report.estimateEndToCloseMinutes = summary(endToClose); report.selectedToCloseMinutes = summary(selectedToClose);
+    report.confirmedMinutes = summary(confirmed); report.completedSpanMinutes = summary(completedSpan); report.arrivalToCloseMinutes = summary(arrivalToClose); report.estimateEndToCloseMinutes = summary(endToClose); report.selectedToCloseMinutes = summary(selectedToClose);
     const visits = db.prepare("SELECT data FROM crm_records WHERE kind = 'activity' AND json_extract(data, '$.type') = 'visit'").all();
     for (const row of visits) {
       report.visits.recorded++;

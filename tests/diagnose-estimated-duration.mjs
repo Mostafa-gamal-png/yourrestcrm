@@ -129,6 +129,8 @@ eq(report.stops, {total: 11, firstDate: '2026-12-10', lastDate: '2026-12-14', op
 eq(report.estimateMinutes, {min: 8, median: 20, p90: 30, max: 30, buckets: {under5: 0, from5to15: 1, from15to30: 1, from30to60: 1, over60: 0}}, 'the estimated minutes');
 eq(report.byMonth, {'2026-12': {incomplete: 9, estimated: 3}}, 'by month');
 eq(report.confirmedMinutes, {count: 1, median: 30, p90: 30, max: 30}, 'the confirmed durations of the completed stops');
+eq(report.completedSpanMinutes, {count: 1, median: 30, p90: 30, max: 30}, 'arrival to departure of the completed stops');
+eq(report.arrivalToCloseMinutes, {count: 1, median: 40, p90: 40, max: 40}, 'from the confirmed arrival to the close');
 eq(report.estimateEndToCloseMinutes, {count: 2, median: 1, p90: 10, max: 10}, 'from the estimate\'s end to the close');
 eq(report.selectedToCloseMinutes, {count: 8, median: 30, p90: 50, max: 50}, 'from choosing the customer to the close of an incomplete stop');
 eq(report.closeReasons, {customer_changed: 4, tracking_window_ended: 1, unknown: 1, manual_end: 1, never_closed: 1, day_ended: 1}, 'why the incomplete stops closed');
