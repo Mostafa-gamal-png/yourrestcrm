@@ -1,1 +1,1 @@
-{"mode":"diagnose","script":"scripts/diagnose/estimated-duration.cjs"}
+{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-Admin-Mold-Approval-20261214.zip","sha256":"19fa660b84a3b1a8803bacaf5ecbf4c4f3388ffde8e7064b387cca69a95fd051","stage":"yourrest-crm-update-admin-mold-approval-20261214","helper":"yourrest-activate-update-admin-mold-approval.cjs"}
