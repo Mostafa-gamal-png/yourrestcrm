@@ -138,5 +138,30 @@ const manual=(await mp({action:'begin',deviceId:phoneA,createKey:crypto.randomUU
 advance(minutes(45));eq((await mg()).day?.id,manual.id,'A supervisor still sees a quiet day');
 await mp({action:'begin',deviceId:phoneB,createKey:crypto.randomUUID()},409);eq(row(manual.id).ended_at,null,'No takeover outside continuous representative tracking');
 user('rep');
+
+// 2026-12-17 (a representative's phone refused all day with «التسجيل مرتبط بجهاز آخر»): two devices of one representative, both
+// enrolled on earlier days, start today's day from 06:00. The tablet wins at 06:00 and is never heard (no fix, no interruption), so
+// the phone takes its quiet day over at the moment it was last heard, which is the moment it started: both days start at 06:00. The
+// GET must answer the phone's open day, never the tablet's ended one (the app refuses another device's day, ended or not, and stops),
+// whatever the ids of the two days.
+clock=NativeDate.parse('2026-10-01T03:00:05.000Z');user('peer');
+const sixAm='2026-10-01T03:00:00.000Z',tablet=crypto.randomUUID(),phone=crypto.randomUUID();
+const startAt=(device,key)=>({action:'begin',deviceId:device,createKey:key,continuous:true,regionScope:'eastern',date:'2026-10-01',startedAt:sixAm});
+const tabletDay=(await mp(startAt(tablet,'ffffffff-ffff-4fff-bfff-ffffffffffff'))).day;eq(tabletDay.startedAt,sixAm);
+await mp(startAt(phone,'00000000-0000-4000-8000-000000000000'),409);
+advance(minutes(40));eq((await mg()).day,null,'The tablet that was never heard is quiet after half an hour');
+const phoneDay=(await mp(startAt(phone,'00000000-0000-4000-8000-000000000000'))).day;
+eq([phoneDay.deviceId,phoneDay.startedAt,row(tabletDay.id).ended_at],[phone,sixAm,sixAm],'The phone took the day over: both days start at 06:00');
+ok(tabletDay.id>phoneDay.id,'The tablet\'s day sorts after the phone\'s by id');
+eq((await mg()).day,null,'The phone\'s new day starts where the tablet was last heard and is not heard yet: nothing is answered, never the tablet\'s ended day');
+await mp({action:'samples',dayId:phoneDay.id,deviceId:phone,points:[point('p1',iso())]});
+const answered=await mg();eq([answered.day?.id,answered.day?.deviceId,answered.day?.endedAt],[phoneDay.id,phone,null],'Once heard, the GET answers the phone\'s open day, not the tablet\'s ended one');
+// The phone quiet again (its app stopped): no day is answered, and the phone's own saved begin hands its day back.
+advance(minutes(31));eq((await mg()).day,null);
+eq((await mp(startAt(phone,'00000000-0000-4000-8000-000000000000'))).day.id,phoneDay.id,'The phone resumes its own day');
+// Heard until 17:50: after 18:00 the phone's day is the one answered, ended at 18:00.
+clock=NativeDate.parse('2026-10-01T14:50:00.000Z');await mp({action:'samples',dayId:phoneDay.id,deviceId:phone,points:[point('p2',iso())]});
+clock=NativeDate.parse('2026-10-01T15:05:00.000Z');eq([(await mg()).day?.id,(await mg()).day?.endedAt],[phoneDay.id,'2026-10-01T15:00:00.000Z'],'After hours the GET answers the phone\'s day');
+user('rep');
 eq(sql.prepare('PRAGMA foreign_key_check').all(),[]);
 console.log(JSON.stringify({suite:'mobile-route-devices',checks,passed:true}));

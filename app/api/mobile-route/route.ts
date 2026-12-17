@@ -48,7 +48,10 @@ async function heldBegin(c:Awaited<ReturnType<typeof context>>,body:Record<strin
 // A representative's app refuses to enroll while this answers with another device's day. An open day whose collector has
 // gone quiet is therefore not reported to a representative, so a new or reinstalled app can take the day over. Other roles
 // (the manual tracker of supervisors and managers) are answered exactly as before.
-export async function GET(){try{const c=await mobileContext();requireSalesRole(c.me);const now=new Date().toISOString(),row=await c.db.prepare('SELECT '+mobileColumns+' FROM crm_mobile_route_days WHERE member_id=? AND date=? AND region_scope=? ORDER BY started_at DESC,id DESC LIMIT 1').bind(c.me.id,journeyDate(now),regionScope(c.me)).first<MobileDayRow>(),day=row?decodeMobileDay(row):null;return response(c,day&&isFieldRole(c.me.role)&&!day.endedAt&&await mobileDayQuiet(c.db,day,now)?null:day,now);}catch(e){return replyError(e);}}
+// Today's open day comes first, whatever the starting times: a phone that takes over a day nobody ever heard starts at the very
+// moment that day started and ended (both at 06:00 when both devices enrolled earlier), and by id the other device's ended day
+// could come back to the phone for the rest of the day (2026-12-17). Only one day of a member is open at a time.
+export async function GET(){try{const c=await mobileContext();requireSalesRole(c.me);const now=new Date().toISOString(),row=await c.db.prepare('SELECT '+mobileColumns+' FROM crm_mobile_route_days WHERE member_id=? AND date=? AND region_scope=? ORDER BY ended_at IS NULL DESC,started_at DESC,id DESC LIMIT 1').bind(c.me.id,journeyDate(now),regionScope(c.me)).first<MobileDayRow>(),day=row?decodeMobileDay(row):null;return response(c,day&&isFieldRole(c.me.role)&&!day.endedAt&&await mobileDayQuiet(c.db,day,now)?null:day,now);}catch(e){return replyError(e);}}
 export async function POST(req:Request){try{
  checkOrigin(req);const body=await readJsonBody(req);if(JSON.stringify(body).length>40000)throw new CRMError('حجم بيانات الموقع كبير');const c=await mobileContext(body);requireSalesRole(c.me);const now=new Date().toISOString(),date=journeyDate(now),deviceId=z.string().uuid().parse(body.deviceId),action=z.enum(['begin','samples','end','gap']).parse(body.action),mutation=crypto.randomUUID();
  if(action==='begin'){
