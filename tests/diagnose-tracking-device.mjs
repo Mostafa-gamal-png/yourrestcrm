@@ -43,7 +43,7 @@ member('rep-quiet-1', 'rep');
 member('rep-gone-1', 'rep', 0);
 member('sup-1', 'supervisor');
 // Two days of the same start: the tablet's began at 06:00 and was never heard, the phone took it over at the same moment and recorded;
-// the tablet's id sorts after the phone's, so the GET answers the tablet's ended day.
+// the tablet's id sorts after the phone's, so the GET of before 2026-12-17 answered the tablet's ended day.
 day('mobile-tie-a', 'rep-tie-1', PHONE, today, '2026-12-17T03:00:00.000Z', null, '2026-12-17T07:40:00.000Z'); point('mobile-tie-a', '2026-12-17T07:40:00.000Z');
 day('mobile-tie-b', 'rep-tie-1', TABLET, today, '2026-12-17T03:00:00.000Z', '2026-12-17T03:00:00.000Z');
 day('mobile-tie-old', 'rep-tie-1', TABLET, '2026-12-15', '2026-12-15T03:00:00.000Z', '2026-12-15T15:00:00.000Z');
@@ -70,18 +70,19 @@ eq(heardAt({started_at: '2026-12-17T03:00:00.000Z', last_point_at: '2026-12-17T0
 process.env.TRACKING_DEVICE_DIAG_DATABASE = file; process.env.TRACKING_DEVICE_DIAG_NOW = now;
 const report = run(), printed = JSON.stringify(report);
 eq([report.readOnly, report.today, report.fieldMembers], [true, today, 4], 'active representatives and marketing officers only, today in Riyadh');
-eq([report.membersWithDaysToday, report.membersWithTwoDevicesToday, report.phonesReportingDeviceConflict, report.getAnswersEndedDayOfAnotherDevice, report.getAnswersOpenDayOfAnotherDevice], [4, 2, 1, 1, 1], 'the counts');
+eq([report.membersWithDaysToday, report.membersWithTwoDevicesToday, report.phonesReportingDeviceConflict, report.getAnswersEndedDayOfAnotherDevice, report.getAnswersOpenDayOfAnotherDevice], [4, 2, 1, 0, 2], 'the counts: the GET answers the open day first');
 eq(report.equalStartsOfTwoDevices, {pairs: 1, memberDays: 1, lastDate: today}, 'one pair of days of two devices with the same start');
 eq(report.members.map(m => m.member), [1, 2], 'the steady and the quiet phones are not listed, nor the inactive representative or the supervisor; members are numbered');
 const tie = report.members.find(m => m.phone && m.phone.error === 'bound-to-another-device');
 eq(tie.phone, {reportedAt: '2026-12-17T07:41:00.000Z', appVersion: '1.0.16', gate: 'setup', missing: ['enrollment'], enrolled: false, tracking: false, pendingCount: 0, pendingGapCount: 0, error: 'bound-to-another-device', syncError: 'none'}, 'the phone report by kind');
-eq(tie.today.map(d => [d.device, d.open, d.answeredByGet, d.sameStartAsAnother, d.points]), [[2, true, false, true, 1], [1, false, true, true, 0]], 'the GET answers the ended day of the other device that started at the same moment');
-eq([tie.get, tie.devicesToday, tie.deviceFirstSeenToday, tie.lastWeek], [{device: 1, ended: true}, 2, [2], {device1: {days: 2, firstDate: '2026-12-15', lastDate: today}, device2: {days: 1, firstDate: today, lastDate: today}}], 'the tablet recorded two days of the week, the phone first today');
+eq(tie.today.map(d => [d.device, d.open, d.answeredByGet, d.sameStartAsAnother, d.points]), [[2, true, true, true, 1], [1, false, false, true, 0]], 'the GET answers the phone\'s open day, not the other device\'s ended day that started at the same moment');
+eq(tie.getBefore20261217, {device: 1, ended: true}, 'the earlier order answered the other device\'s ended day');
+eq([tie.get, tie.devicesToday, tie.deviceFirstSeenToday, tie.lastWeek], [{device: 2, ended: false}, 2, [2], {device1: {days: 2, firstDate: '2026-12-15', lastDate: today}, device2: {days: 1, firstDate: today, lastDate: today}}], 'the tablet recorded two days of the week, the phone first today');
 const taken = report.members.find(m => m !== tie);
 eq([taken.get, taken.today.map(d => [d.device, d.open, d.quiet, d.heardAt])], [{device: 2, ended: false}, [[1, false, false, '2026-12-17T04:30:00.000Z'], [2, true, false, '2026-12-17T07:30:00.000Z']]], 'a taken-over day: the GET answers the open day of the phone that took it');
 ok(!printed.includes('SECRET-NAME') && !printed.includes('@yourrest.org') && !printed.includes('rep-') && !printed.includes('mobile-') && !printed.includes('aaaaaaaa') && !printed.includes('bbbbbbbb'), 'no name, email, member id, day id or device id');
 ok(!printed.includes('مرتبط') && !printed.includes('رسالة أخرى') && !printed.includes('24.7'), 'no message text and no place');
-eq(report.verdict, "FIELD MEMBERS 4; PHONES REPORTING A DEVICE CONFLICT 1; TWO DEVICES TODAY 2; GET ANSWERS ANOTHER DEVICE'S ENDED DAY 1; EQUAL STARTS OF TWO DEVICES 1", 'the verdict');
+eq(report.verdict, "FIELD MEMBERS 4; PHONES REPORTING A DEVICE CONFLICT 1; TWO DEVICES TODAY 2; GET ANSWERS ANOTHER DEVICE'S ENDED DAY 0; EQUAL STARTS OF TWO DEVICES 1", 'the verdict');
 eq(digest(), before, 'the database is unchanged');
 
 console.log(JSON.stringify({ok: true, checks, realHostingTested: false}));

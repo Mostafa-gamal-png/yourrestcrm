@@ -2,8 +2,11 @@
 // Read-only (2026-12-17): a representative's Android app (1.0.16) shows «فعّل تتبع خط السير لبدء العمل» with «تسجيل هذا الهاتف على
 // حسابك: مطلوب» and, on «تفعيل التتبع», «التسجيل مرتبط بجهاز آخر». That text is the app's own check (ContinuousRouteTracker.verify):
 // the plain GET of /api/mobile-route handed it today's route day of another device. The GET answers the newest day of today in the
-// account's current scope (started_at, then id, newest first) and hides only an OPEN day whose collector has been quiet for half an
-// hour, so another device's day comes back when it is open and heard, or when it has ENDED. This prints, for every active
+// account's current scope and hides only an OPEN day whose collector has been quiet for half an hour, so another device's day came
+// back when it was open and heard, or when it had ENDED and was the newest. The first run (2026-12-17) found two days of one
+// representative starting at 06:00 to the millisecond (the usual phone took over a new device's day nobody heard, at the moment it
+// started), and by id the GET answered the new device's ended day; since that day's release the GET puts the open day first, and this
+// check does too (`getBefore20261217` shows what the earlier order answered). This prints, for every active
 // representative and marketing officer whose phone reports a device conflict, or whose today has days of more than one device, or
 // whose today's GET would answer another device's ended day: the role, the phone's last report (time, gate, counts, which message),
 // and today's days in order (device as an ordinal, start, end, last point, last heard, points, open/quiet, which one the GET answers),
@@ -73,8 +76,11 @@ function run(now = process.env.TRACKING_DEVICE_DIAG_NOW ? Date.parse(process.env
       for (const day of list) if (!ordinal.has(day.device_id)) ordinal.set(day.device_id, ordinal.size + 1);
       const device = devices.get(member.id), data = device ? parse(device.data) : {};
       const error = messageKind(data.error), syncError = messageKind(data.syncError);
-      // The GET: newest by started_at then id; an open day quiet for half an hour is not answered.
-      const newest = [...todays].sort((a, b) => a.started_at < b.started_at ? 1 : a.started_at > b.started_at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0)[0] || null;
+      // The GET (app/api/mobile-route/route.ts): the open day first, then the newest by started_at, then by id; an open day quiet
+      // for half an hour is not answered. Before 2026-12-17 the open day did not come first (see the header).
+      const order = (a, b) => (a.ended_at ? 1 : 0) - (b.ended_at ? 1 : 0) || (a.started_at < b.started_at ? 1 : a.started_at > b.started_at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+      const newest = [...todays].sort(order)[0] || null;
+      const byStartOnly = [...todays].sort((a, b) => a.started_at < b.started_at ? 1 : a.started_at > b.started_at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0)[0] || null;
       const answered = newest && !(quiet(newest, now)) ? newest : null;
       const devicesToday = new Set(todays.map(day => day.device_id)).size;
       const otherDeviceToday = answered && todays.some(day => day.device_id !== answered.device_id);
@@ -96,6 +102,7 @@ function run(now = process.env.TRACKING_DEVICE_DIAG_NOW ? Date.parse(process.env
         phone: device ? {reportedAt: isoOrEmpty(device.reported_at), appVersion: device.app_version || '', gate: data.gate || '', missing: Array.isArray(data.missing) ? data.missing : [], enrolled: data.enrolled === true, tracking: data.tracking === true, pendingCount: data.pendingCount ?? null, pendingGapCount: data.pendingGapCount ?? null, error, syncError} : null,
         today: todays.map(day => ({device: ordinal.get(day.device_id), startedAt: isoOrEmpty(day.started_at), endedAt: isoOrEmpty(day.ended_at), lastPointAt: isoOrEmpty(day.last_point_at), heardAt: heardAt(day, day.max_received_at), points: day.points, gaps: Array.isArray(day.gaps) ? day.gaps.length : 0, open: !day.ended_at, quiet: quiet(day, now), answeredByGet: !!answered && answered.id === day.id, sameStartAsAnother: startCounts.get(day.started_at) > 1})),
         get: answered ? {device: ordinal.get(answered.device_id), ended: !!answered.ended_at} : null,
+        getBefore20261217: byStartOnly && !quiet(byStartOnly, now) ? {device: ordinal.get(byStartOnly.device_id), ended: !!byStartOnly.ended_at} : null,
         devicesToday,
         deviceFirstSeenToday: [...ordinal.entries()].filter(([id]) => list.find(day => day.device_id === id).date === today).map(([, n]) => n),
         lastWeek: week
