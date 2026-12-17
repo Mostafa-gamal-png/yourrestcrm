@@ -183,6 +183,10 @@ try {
     const page = await open('rep8', {native: {memberId: 'rep8', regionScope: 'western'}});
     await waitWorkspace(page);
     const phone = nativeControl(page);
+    // `.workspace` is first the loading shell, drawn before the member is known (lib/tracking-gate.ts never gates an unknown member) and
+    // before the tracker's first request reaches the phone; read once at that instant, the calls were empty in about one run in five
+    // under load (2026-12-17: 0.26-0.73 s after navigation, «status, status, enroll» within 3 s). Wait for the request itself.
+    await page.waitForFunction(() => window.__nativeMock.calls.some(call => call.method === 'status'));
     ok((await phone.calls()).some(call => call.method === 'status'), 'the app asked the phone for its state');
     await layoutOk(page, 'workspace with tracking');
     // A sheet or dialog of an up-to-date app leaves the page behind it in place: Radix marks every sibling of an open dialog aria-hidden,
