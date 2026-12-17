@@ -1,1 +1,1 @@
-{"mode":"diagnose","script":"scripts/diagnose/tracking-device.cjs"}
+{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-Route-Day-Order-20261217.zip","sha256":"13bad1fb157284a7a6e37c2a595bfece0339a1f0cf4ef4a6b42a4bd26d9ffa63","stage":"yourrest-crm-update-route-day-order-20261217","helper":"yourrest-activate-update-route-day-order.cjs"}
