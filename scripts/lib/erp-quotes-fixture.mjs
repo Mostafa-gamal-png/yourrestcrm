@@ -42,3 +42,35 @@ export function erpQuotesXlsx(rows, {columns = ERP_QUOTE_COLUMNS} = {}) {
     'xl/worksheets/sheet1.xml': strToU8(`<worksheet><sheetData>${[columns, ...rows].map((cells, index) => `<row r="${index + 1}">${cells.map(cell).join('')}</row>`).join('')}</sheetData></worksheet>`),
   }));
 }
+
+// The short report («ReportsQuoteD», as the ERP wrote the owner's file of 2026-12-19): a title row, then these 20 columns, an .xlsx whose
+// parts carry a byte-order mark and the «x:» prefix, a workbook relationship with an absolute path, no shared strings, cells without a
+// reference (an empty one is <x:c s="…" />), text as t="str" with <x:v>, numbers as t="n" and the deletion flags as t="b" (1 or 0).
+export const ERP_SHORT_QUOTE_COLUMNS = ['Code', 'Date1', 'Trans_Type_Code', 'Emp_Code', 'Emp_name', 'CustomerCode', 'CustomerName', 'BRA_NAME', 'Item_Code', 'Item_Name', 'Cat_Name', 'Qty', 'UnitName', 'Price', 'Total', 'Document_Note', 'Note', 'IsDeleted', 'IsDeletedM', 'TotalLocalCurrency'];
+const str = value => ({t: 'str', v: String(value)}), num = value => ({t: 'n', v: String(value)}), bool = value => ({t: 'b', v: value ? '1' : '0'}), none = {t: '', v: ''};
+/** One quotation of the short report: a line's Total is Qty × Price less its discount (the report has no discount column). */
+export function shortQuotation({code, date = '2026/12/03', customerCode = '101', customerName = 'مصنع تجريبي', empCode = '7001', empName = 'موظف تجريبي', branch = 'الفرع الرئيسي', note = '', type = 'Qut', lines}) {
+  return lines.map(line => {
+    const total = line.total ?? Math.round((line.qty * line.price - (line.discount || 0)) * 1000) / 1000;
+    const values = {Code: str(code), Date1: str(date), Trans_Type_Code: str(type), Emp_Code: str(empCode), Emp_name: str(empName), CustomerCode: str(customerCode), CustomerName: str(customerName),
+      BRA_NAME: str(branch), Item_Code: str(line.code ?? '10010001'), Item_Name: str(line.name), Cat_Name: str(line.category ?? 'Normal Mold /قوالب'), Qty: num(line.qty), UnitName: str(line.unit ?? 'حبة / PC'),
+      Price: num(line.price), Total: num(total), Document_Note: note ? str(note) : none, Note: none, IsDeleted: bool(line.deleted), IsDeletedM: bool(line.deletedM), TotalLocalCurrency: num(line.local ?? total)};
+    return ERP_SHORT_QUOTE_COLUMNS.map(column => values[column]);
+  });
+}
+const bom = text => strToU8('\ufeff' + text);
+const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+/** The short report as the ERP saves it (.xlsx). */
+export function erpShortQuotesXlsx(rows, {columns = ERP_SHORT_QUOTE_COLUMNS, title = 'عروض الأسعار'} = {}) {
+  const cell = ({t, v}, style = 2) => t ? `<x:c s="${style}" t="${t}"><x:v>${xml(v)}</x:v></x:c>` : `<x:c s="${style}" />`;
+  const sheetRows = [`<x:row r="1">${cell(str(title), 4)}</x:row>`, `<x:row r="2">${columns.map(name => cell(str(name), 1)).join('')}</x:row>`,
+    ...rows.map((cells, index) => `<x:row r="${index + 3}">${cells.map(c => cell(c, c.t === 'n' ? 5 : 2)).join('')}</x:row>`)];
+  return Buffer.from(zipSync({
+    'xl/workbook.xml': bom(`<?xml version="1.0" encoding="utf-8"?><x:workbook xmlns:x="${NS}"><x:sheets><x:sheet name="ReportsQuoteD" sheetId="1" r:id="R1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" /></x:sheets></x:workbook>`),
+    '_rels/.rels': bom('<?xml version="1.0" encoding="utf-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="/xl/workbook.xml" Id="R0" /></Relationships>'),
+    'xl/styles.xml': bom(`<?xml version="1.0" encoding="utf-8"?><x:styleSheet xmlns:x="${NS}" />`),
+    'xl/_rels/workbook.xml.rels': bom('<?xml version="1.0" encoding="utf-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="/xl/styles.xml" Id="R2" /><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet.xml" Id="R1" /></Relationships>'),
+    'xl/worksheets/sheet.xml': bom(`<?xml version="1.0" encoding="utf-8"?><x:worksheet xmlns:x="${NS}"><x:sheetViews><x:sheetView rightToLeft="1" workbookViewId="0" /></x:sheetViews><x:sheetData>${sheetRows.join('')}</x:sheetData></x:worksheet>`),
+    '[Content_Types].xml': bom('<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml" /><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" /><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" /><Override PartName="/xl/worksheets/sheet.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml" /><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml" /></Types>'),
+  }));
+}

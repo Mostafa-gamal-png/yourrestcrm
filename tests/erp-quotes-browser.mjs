@@ -18,7 +18,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {bootBuiltApp} from '../scripts/lib/built-app.mjs';
 import {installNativeBridge} from '../scripts/lib/native-bridge.mjs';
-import {quotation, erpQuotesXls} from '../scripts/lib/erp-quotes-fixture.mjs';
+import {quotation, erpQuotesXls, shortQuotation, erpShortQuotesXlsx} from '../scripts/lib/erp-quotes-fixture.mjs';
 
 const require = createRequire(import.meta.url), {chromium} = require('playwright');
 const members = [{id: 'owner', role: 'admin', name: 'مدير النظام'}, {id: 'sup', role: 'supervisor', name: 'مشرف الوسطى'}, {id: 'rep', role: 'rep', sup: 'sup', name: 'أحمد المندوب'}, {id: 'rep2', role: 'rep', sup: 'sup', name: 'سالم المندوب'}];
@@ -253,6 +253,31 @@ try {
     ok(!/[؀-ۿ]/.test(await ownWords(d)), 'English: no Arabic left in the dialog\'s own words (' + label + ')');
     ok(await noSideways(page), 'English dialog fits (' + label + ')');
     await shot(page, '11-preview-' + label + '-en');
+    await page.context().close();
+  }
+
+  // ---- 4b. The short report («ReportsQuoteD», .xlsx, 2026-12-19): the preview says how its VAT and validity are worked, in Arabic and in
+  // English, on a phone.
+  const shortFile = {name: 'ReportsQuoteD_synthetic.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: erpShortQuotesXlsx(shortQuotation({code: 'Qut-2100', customerCode: '101', empCode: '7001', empName: 'أحمد المندوب', lines: [{name: 'قالب مختصر', qty: 2, price: 1000, discount: 100}]}))};
+  for (const english of [false, true]) {
+    const label = english ? 'en' : 'ar';
+    const page = await open('owner', {viewport: PHONE, english});
+    await toQuotesTab(page, english);
+    await button(page, english).click();
+    const d = dialogOf(page);
+    await d.waitFor();
+    await d.locator('#erp-quotes-report').setInputFiles(shortFile);
+    answer = posted(page);
+    await d.getByRole('button', {name: english ? 'Read and preview file' : 'قراءة الملف ومعاينته', exact: true}).click();
+    check((await answer).status(), 200, 'the short report previewed (' + label + ')');
+    await d.locator('#erp-quotes-preview-heading').waitFor();
+    check((await tiles(d))[0], english ? ['To add', '1'] : ['ستُضاف', '1'], 'one quotation to add (' + label + ')');
+    const hint = await d.locator('.erp-quotes-counts + .erp-import-hint').innerText();
+    ok(english ? hint.includes('This is the short quotations report') && hint.includes('VAT is 15%') : hint.includes('هذا التقرير المختصر لعروض الأسعار') && hint.includes('فتُحسب الضريبة 15٪'), 'the hint of the short report (' + label + ')');
+    if (english) ok(!/[؀-ۿ]/.test(hint), 'English: no Arabic in the hint');
+    ok(await noSideways(page), 'the short report\'s preview fits a phone (' + label + ')');
+    await shot(page, '12-short-report-phone-' + label);
     await page.context().close();
   }
 

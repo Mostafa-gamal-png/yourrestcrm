@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import {quotation, erpQuotesXls, erpQuotesXlsx, ERP_QUOTE_COLUMNS} from '../scripts/lib/erp-quotes-fixture.mjs';
+import {quotation, erpQuotesXls, erpQuotesXlsx, ERP_QUOTE_COLUMNS, shortQuotation, erpShortQuotesXlsx, ERP_SHORT_QUOTE_COLUMNS} from '../scripts/lib/erp-quotes-fixture.mjs';
 
 const root=process.cwd(),runtime=path.join(root,'.sites-runtime');
 fs.mkdirSync(runtime,{recursive:true});
@@ -186,4 +186,66 @@ eq(officePlan.map(p=>[p.code,p.status,p.reason,p.data===undefined]),[
  ['Qut-41','excluded',Q.ERP_QUOTE_REASONS.office,true],['Qut-42','excluded',Q.ERP_QUOTE_REASONS.office,true],['Qut-43','excluded',Q.ERP_QUOTE_REASONS.office,true],
  ['Qut-44','new',Q.ERP_QUOTE_REASONS.new,false]],'«مبيعات مكتب» (and «مبيعات المكتب»): excluded with its reason, never written; another name that merely contains it is not');
 eq(Q.ERP_QUOTE_REASONS.office,'مبيعات مكتب: عروض شركة أخرى مستبعدة تلقائيًا','the reason, as the ERP sales import words it');
+// ---- The short report («ReportsQuoteD», 2026-12-19) ------------------------------------------------------------------------------
+// 20 columns, no VAT, no document totals, no validity, no terms beyond the document's note: the VAT is 15% of the lines' net (as the CRM
+// works a quote), the validity is the quotation's date, a line's discount is what its Total is below Qty × Price.
+const shortOne=shortQuotation({code:'Qut-601',note:'سعر خاص',lines:[{name:'قالب بلوك 20',qty:2,price:1500.5},{name:'قالب انترلوك',qty:1,price:9000,discount:500}]});
+const sp=read(erpShortQuotesXlsx(shortOne));
+eq([sp.report,sp.quotations.length,sp.rowCount,sp.columns.length,sp.problems],['short',1,2,ERP_SHORT_QUOTE_COLUMNS.length,[]],'the short report is read as itself (title row, x: prefix, byte-order marks, an absolute sheet path, t="str"/"n"/"b")');
+const sq=sp.quotations[0];
+eq([sq.problem,sq.date,sq.validUntil,sq.vatRate,sq.customerCode,sq.employeeCode,sq.report],['','2026-12-03','',15,'101','7001','short'],'its header: no validity, VAT 15%');
+eq(sq.lines.map(l=>[l.itemCode,l.unit,l.quantity,l.price,l.discountCents,l.totalCents]),[['10010001','حبة / PC',2,1500.5,0,300100],['10010001','حبة / PC',1,9000,50000,850000]],'a line\'s discount is what its Total is below Qty × Price');
+eq([sq.netCents,sq.taxCents,sq.totalCents],[1150100,172515,1322615],'net = the lines\' totals, VAT 15% of it, total = net + VAT');
+const sf=Q.erpQuoteFields(sq);
+eq([sf.fields.validUntil,sf.fields.discount,sf.fields.subtotal,sf.fields.tax,sf.fields.total,sf.fields.taxRate,sf.fields.terms,sf.differ],['2026-12-03',500,12001,1725.15,13226.15,15,'ملاحظات: سعر خاص',false],'the quote: valid until its date, the discount, the gross, the VAT, the note as its terms; the CRM\'s own sums agree');
+eq(C.schemas.quote.safeParse(sf.fields).success,true,'a valid CRM quote');
+eq(read(erpShortQuotesXlsx(shortQuotation({code:'Qut-602',lines:[{name:'قالب',qty:3,price:3.335,total:10}]}))).quotations[0].lines[0].discountCents,1,'a Total the ERP rounded down a halala is a halala of discount');
+const shortDeleted=read(erpShortQuotesXlsx(shortQuotation({code:'Qut-603',lines:[{name:'أ',qty:1,price:10},{name:'محذوف',qty:1,price:10,deleted:true},{name:'محذوف المستند',qty:1,price:10,deletedM:true}]})));
+eq([shortDeleted.deletedRows,shortDeleted.quotations[0].lines.length,shortDeleted.quotations[0].netCents],[2,1,1000],'IsDeleted and IsDeletedM lines are left out and counted');
+eq(read(erpShortQuotesXlsx(shortQuotation({code:'Qut-604',lines:[{name:'أ',qty:1,price:10,total:12}]}))).quotations[0].problem,'السطر 3: إجمالي البند (Total) أكبر من الكمية × السعر','a Total above Qty × Price is refused, nothing guessed');
+eq(read(erpShortQuotesXlsx(shortQuotation({code:'Qut-605',lines:[{name:'أ',qty:1,price:10,local:11}]}))).quotations[0].problem,'السطر 3: إجمالي البند (Total) لا يساوي إجماليه بالعملة المحلية (TotalLocalCurrency)','a Total that is not its TotalLocalCurrency is refused');
+throws(()=>read(erpShortQuotesXlsx(shortQuotation({code:'Qut-606',type:'Inv',lines:[{name:'أ',qty:1,price:10}]}))),/ليس تقرير عروض أسعار.*«Inv»/,'a short file that is not quotations is refused whole');
+const shortWithout=column=>{const index=ERP_SHORT_QUOTE_COLUMNS.indexOf(column);return erpShortQuotesXlsx(shortOne.map(r=>r.filter((_,i)=>i!==index)),{columns:ERP_SHORT_QUOTE_COLUMNS.filter((_,i)=>i!==index)});};
+throws(()=>read(shortWithout('Total')),/عمود مطلوب غير موجود.*Total/,'the short report without Total is refused');
+eq(read(shortWithout('TotalLocalCurrency')).quotations[0].netCents,1150100,'TotalLocalCurrency is optional');
+// The full report is still the full report: one of its document totals present makes all of them required (a damaged full report is not
+// read as a short one), and its content hash is what it was (the 200 quotes saved since 2026-11-11 stay unchanged on the same file).
+throws(()=>read(without('Subtotal')),/عمود مطلوب غير موجود.*Subtotal/,'a full report without Subtotal is refused, not read as the short report');
+eq(read(erpQuotesXls(one)).report,'full','the full report is read as before');
+const oldSourceHash=q=>Q.sha256(JSON.stringify([q.code,q.transactionId,q.no,q.date,q.validUntil,q.dueDate,q.customerCode,q.customerName,q.employeeCode,q.employeeName,q.paymentTerms,q.deliveryTerm,q.note,q.vatRate,q.netCents,q.taxCents,q.totalCents,q.documentDiscountCents,q.lines.map(l=>[l.itemCode,l.itemName,l.description,l.category,l.unit,l.quantity,l.price,l.discountCents,l.totalCents])]));
+eq(await Q.erpQuoteSourceHash(q),await oldSourceHash(q),'the full report\'s content hash is unchanged');
+eq(await Q.erpQuoteSourceHash(disc),await oldSourceHash(disc),'the full report\'s content hash is unchanged (discounts and terms)');
+eq((await Q.erpQuoteSourceHash(sq))!==(await oldSourceHash(sq)),true,'the short report\'s hash is its own');
+// The plan with the short report.
+const shortFile=(...quotes)=>read(erpShortQuotesXlsx(quotes.flat()));
+const asSaved=(row,extra={})=>({...saved(row),...extra});
+const sNew=(await plan(shortFile(shortQuotation({code:'Qut-610',lines:[{name:'قالب',qty:2,price:1000,discount:100}]})),records))[0];
+eq([sNew.status,sNew.data.taxRate,sNew.data.tax,sNew.data.total,sNew.data.validUntil,sNew.data._erp.report,sNew.data._erp.net],['new',15,285,2185,'2026-12-03','short',1900],'a new quotation of the short report: VAT 15%, valid until its date, marked as the short report\'s');
+eq(C.quoteTotals(sNew.data.items,sNew.data.discount,sNew.data.taxRate),{subtotal:2000,tax:285,total:2185},'its figures are the CRM\'s own');
+const sSaved=[...records,asSaved(sNew)];
+eq((await plan(shortFile(shortQuotation({code:'Qut-610',lines:[{name:'قالب',qty:2,price:1000,discount:100}]})),sSaved))[0].status,'unchanged','the same short file again: unchanged');
+const sChanged=(await plan(shortFile(shortQuotation({code:'Qut-610',lines:[{name:'قالب',qty:3,price:1000,discount:100}]})),sSaved))[0];
+eq([sChanged.status,sChanged.data.total,sChanged.data._erp.report,sChanged.data._erp.importedAt],['update',3335,'short','2026-11-11T08:00:00.000Z'],'a newer short file: updated, still the short report\'s');
+const sThenFull=(await plan(fileOf(quotation({code:'Qut-610',customerCode:'101',vat:15,lines:[{name:'قالب',qty:2,price:1000,discount:100}]})),sSaved))[0];
+eq([sThenFull.status,sThenFull.data.validUntil,sThenFull.data._erp.report,sThenFull.data.terms.startsWith('شروط الدفع')],['update','2026-11-18',undefined,true],'the full report over a short one: updated with its validity and terms, no longer marked short');
+// The short report over a quote the full report saved keeps what it does not carry: the VAT rate, the document's discount, the validity,
+// the terms and a line's description.
+const fullNew=(await plan(fileOf(quotation({code:'Qut-620',customerCode:'101',documentDiscount:100,payment:'دفعة 50%',delivery:'45 يوم',note:'سعر خاص',lines:[{name:'قالب',qty:2,price:1000,discount:50,description:'وصف ERP'},{name:'جلبة',qty:3,price:200.25}]})),records))[0];
+const fSaved=[...records,asSaved(fullNew)];
+const sameLines=[{name:'قالب',qty:2,price:1000,discount:50},{name:'جلبة',qty:3,price:200.25}];
+const fullThenShort=(await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:sameLines})),fSaved))[0];
+eq([fullThenShort.status,fullThenShort.reason],['unchanged',Q.ERP_QUOTE_REASONS.unchanged],'the short report of a quote the full report saved, same lines: unchanged (its VAT, discount, validity and terms kept)');
+const fullThenShortChanged=(await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:[sameLines[0],{...sameLines[1],qty:4}]})),fSaved))[0];
+const kept=fullThenShortChanged.data;
+eq([fullThenShortChanged.status,kept.taxRate,kept.discount,kept.validUntil,kept.terms,kept.items[0].description,kept.items[1].quantity,kept._erp.report,kept._erp.documentDiscount,kept._erp.transactionId,kept._erp.no],
+ ['update',15,150,'2026-11-18','شروط الدفع: دفعة 50%\nمدة التوريد: 45 يوم\nملاحظات: سعر خاص','قالب — وصف ERP',4,undefined,100,fullNew.data._erp.transactionId,fullNew.data._erp.no],'a changed line: updated, the saved VAT rate, document discount, validity, terms, description and ERP number kept');
+eq(C.quoteTotals(kept.items,kept.discount,kept.taxRate),{subtotal:kept.subtotal,tax:kept.tax,total:kept.total},'its figures are the CRM\'s own');
+eq((await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:sameLines})),[...records,asSaved({...fullThenShortChanged,data:kept})]))[0].status,'update','and back to the first lines: updated again');
+const zeroRate=(await plan(fileOf(quotation({code:'Qut-621',customerCode:'101',vat:0,lines:[{name:'قالب',qty:1,price:1000}]})),records))[0];
+const zeroThenShort=(await plan(shortFile(shortQuotation({code:'Qut-621',date:'2026/11/03',lines:[{name:'قالب',qty:2,price:1000}]})),[...records,asSaved(zeroRate)]))[0];
+eq([zeroThenShort.status,zeroThenShort.data.taxRate,zeroThenShort.data.tax,zeroThenShort.data.total],['update',0,0,2000],'a quote the full report saved without VAT stays without VAT');
+const bigDiscount=(await plan(fileOf(quotation({code:'Qut-622',customerCode:'101',documentDiscount:500,lines:[{name:'قالب',qty:1,price:1000}]})),records))[0];
+eq((await plan(shortFile(shortQuotation({code:'Qut-622',date:'2026/11/03',lines:[{name:'قالب',qty:1,price:100}]})),[...records,asSaved(bigDiscount)]))[0].reason,'خصم العرض المحفوظ من تقرير عروض الأسعار الكامل أكبر من صافي بنوده في هذا الملف','the saved document discount larger than the new lines\' net: refused with the reason');
+eq((await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:[sameLines[0]]})),[...records,{...asSaved(fullNew),version:2,data:{...fullNew.data,status:'accepted'}}]))[0].status,'edited','a quote edited by hand is left as it is, whichever report comes');
+eq((await plan(shortFile(shortQuotation({code:'Qut-623',customerCode:'999',lines:[{name:'قالب',qty:1,price:10}]}),shortQuotation({code:'Qut-624',empName:'مبيعات مكتب',lines:[{name:'قالب',qty:1,price:10}]})),records)).map(p=>p.status),['refused','excluded'],'a customer not in the CRM and «مبيعات مكتب»: as for the full report');
 console.log(`erp-quotes: ${checks} checks passed`);

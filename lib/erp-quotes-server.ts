@@ -37,7 +37,7 @@ import {type Member} from './crm';
 import {uniqueCustomerCodes,customerCodeCandidates,customerCodeKey} from './customer-identity';
 import {isIdentityAdmin} from './customer-identity-server';
 import {isOfficeEmployee} from './erp-sales';
-import {readErpQuotesTable,parseErpQuotes,planErpQuotes,employeeKey,sha256,ErpQuotesError,ERP_QUOTES_MAX_BYTES,ERP_QUOTE_REASONS,type ErpQuotePlanEntry,type ErpQuotesFile} from './erp-quotes';
+import {readErpQuotesTable,parseErpQuotes,planErpQuotes,employeeKey,sha256,ErpQuotesError,ERP_QUOTES_MAX_BYTES,ERP_QUOTE_REASONS,ERP_SHORT_REPORT_VAT,type ErpQuotePlanEntry,type ErpQuotesFile} from './erp-quotes';
 import {ERP_OFFICE_CHOICE,ERP_OFFICE_SETTING,ERP_OFFICE_AUDIT_ACTION,officeById,officeNameOnly,applyOfficeChanges,readOfficeRow,officeUnchanged,writeOfficeList} from './erp-office-employees';
 import {FIELD_ROLES_SQL,isFieldRole} from './roles';
 
@@ -138,7 +138,7 @@ async function prepare(c:Context,input:Input,bytes:Uint8Array){
  const count=(status:string)=>plan.filter(p=>p.status===status).length;
  // The marks this import saves: chosen here or suggested by name, for an employee of the file.
  const newOffice=[...office].filter(([id,source])=>source!=='saved'&&fileEmployees.has(id)).map(([id])=>({employeeId:id,employeeName:file.quotations.find(q=>employeeKey(q.employeeCode)===id)?.employeeName||''}));
- const summary={...(newOffice.length?{officeMarks:newOffice.length}:{}),quotations:plan.length,lines:file.quotations.reduce((s,q)=>s+q.lines.length,0),newCount:count('new'),updateCount:count('update'),unchangedCount:count('unchanged'),editedCount:count('edited'),excludedCount:count('excluded'),refusedCount:count('refused')+file.problems.length,rowProblems:file.problems.length,deletedRows:file.deletedRows,totalsDiffer:plan.filter(p=>p.status!=='refused'&&p.totalsDiffer).length};
+ const summary={...(newOffice.length?{officeMarks:newOffice.length}:{}),quotations:plan.length,lines:file.quotations.reduce((s,q)=>s+q.lines.length,0),newCount:count('new'),updateCount:count('update'),unchangedCount:count('unchanged'),editedCount:count('edited'),excludedCount:count('excluded'),refusedCount:count('refused')+file.problems.length,rowProblems:file.problems.length,deletedRows:file.deletedRows,totalsDiffer:plan.filter(p=>p.status!=='refused'&&p.totalsDiffer).length,report:file.report,...(file.report==='short'?{shortReportVat:ERP_SHORT_REPORT_VAT}:{})};
  const reps=new Map<string,Member>();for(const p of plan)if(['new','update'].includes(p.status)){const rep=allowed.get(p.repId);if(rep)reps.set(rep.id,rep);}
  const newMappings=[...employeeReps].filter(([id])=>['selected','name'].includes(sources.get(id)||'')&&used.has(id)&&allowed.has(employeeReps.get(id)!)).map(([employeeId,repId])=>({employeeId,repId}));
  const snapshotHash=await sha256(JSON.stringify({me:snapshot(c.me),members:members.map(snapshot).sort(),nameRoster,plan:plan.map(p=>[p.key,p.status,p.recordId,p.version,p.customerId,p.repId,p.branch]),newMappings,newOffice,office:saved.office.raw}));

@@ -16,10 +16,12 @@
 // and the mapping changed later without moving the imported quote. Matching reads current codes only (2026-11-12): a customer whose code
 // was cleared is no candidate for its old code (no «مسجل لأكثر من عميل», even against a stored mapping to it), its old code's quotations
 // go to the customer that carries it now or to nobody, and the customer form writes no ERP code (2026-11-12: only the ERP customers import does).
+// The short report («ReportsQuoteD», 2026-12-19, .xlsx): previewed as itself (VAT 15%), a new quotation imported valid until its date, and
+// over a quote the full report saved: the same lines unchanged, a changed line updated keeping the saved VAT, discount, validity and terms.
 // Synthetic fixtures only: temporary SQLite, mocked sendmail, never the owner's file.
 import assert from 'node:assert/strict';
 import {bootBuiltApp} from '../scripts/lib/built-app.mjs';
-import {quotation, erpQuotesXls} from '../scripts/lib/erp-quotes-fixture.mjs';
+import {quotation, erpQuotesXls, shortQuotation, erpShortQuotesXlsx} from '../scripts/lib/erp-quotes-fixture.mjs';
 
 const members = [{id: 'owner', role: 'admin'}, {id: 'mgr', role: 'manager', region: 'central'}, {id: 'sup', role: 'supervisor', sup: 'mgr'}, {id: 'sup2', role: 'supervisor', sup: 'mgr'}, {id: 'sup3', role: 'supervisor', sup: 'mgr'},
   {id: 'rep', role: 'rep', sup: 'sup', name: 'أحمد المندوب'}, {id: 'rep2', role: 'rep', sup: 'sup2', name: 'سالم المندوب'}, {id: 'cs', role: 'customer_service'}];
@@ -91,7 +93,7 @@ try {
   const first = await preview('owner', report());
   eq(first.status, 200, 'preview');
   const p1 = first.json();
-  eq(p1.summary, {quotations: 6, lines: 7, newCount: 3, updateCount: 0, unchangedCount: 0, editedCount: 0, excludedCount: 0, refusedCount: 3, rowProblems: 0, deletedRows: 0, totalsDiffer: 0}, 'the counts');
+  eq(p1.summary, {quotations: 6, lines: 7, newCount: 3, updateCount: 0, unchangedCount: 0, editedCount: 0, excludedCount: 0, refusedCount: 3, rowProblems: 0, deletedRows: 0, totalsDiffer: 0, report: 'full'}, 'the counts');
   eq(Object.fromEntries(p1.quotations.map(q => [q.code, [q.status, q.reason]])), {
     'Qut-1001': ['new', 'عرض جديد؛ سيُضاف إلى عروض أسعار العميل'], 'Qut-1002': ['new', 'عرض جديد؛ سيُضاف إلى عروض أسعار العميل'],
     'Qut-1003': ['refused', 'العميل غير موجود في الـCRM بكود ERP هذا؛ أضفه أو حدّث كوده من «استيراد من ERP» في العملاء'],
@@ -274,6 +276,27 @@ try {
   eq([officeChoice.status, officeChoice.json().quotations[0].status, officeChoice.json().quotations[0].reason, officeChoice.json().summary.officeMarks, officeChoice.json().employees[0].repId],
     [200, 'excluded', 'مبيعات مكتب (تحديد الموظف): مستبعدة ولا تُحتسب لأي مندوب', 1, 'office:excluded'], '«مبيعات مكتب (مستبعد)» chosen: excluded, the mark to be saved with the import');
   eq(await app.db.prepare("SELECT owner_id FROM crm_settings WHERE id='erp-office-employees'").first(), null, 'a preview saves no mark');
+  // 9. The short report («ReportsQuoteD»).
+  const shortPost = (rows, extra = {}) => post('owner', {action: 'preview', fileName: 'ReportsQuoteD_synthetic.xlsx', base64: erpShortQuotesXlsx(rows).toString('base64'), ...choices, ...extra});
+  const shortRows = [...shortQuotation({code: 'Qut-1200', customerCode: '101', empCode: '7001', empName: 'أحمد المندوب', note: 'سعر خاص', lines: [{name: 'قالب بلوك 20 سم', qty: 2, price: 1000, discount: 100}]}),
+    ...shortQuotation({code: 'Qut-1002', date: '2026/11/03', customerCode: '102', empCode: '7001', empName: 'أحمد المندوب', lines: [{name: 'قالب انترلوك', qty: 2, price: 9000, discount: 500, code: '10020001'}, {name: 'جلبة إضافية', qty: 4, price: 250.5, code: '10030002-1', unit: 'قطعة / PC'}]})];
+  const sp = (await shortPost(shortRows)).json();
+  eq([sp.summary.report, sp.summary.shortReportVat, sp.summary.newCount, sp.summary.unchangedCount, sp.summary.refusedCount], ['short', 15, 1, 1, 0], 'the short report previewed: one new, the quote the full report saved unchanged');
+  const shortCommit = await post('owner', {action: 'commit', fileName: 'ReportsQuoteD_synthetic.xlsx', base64: erpShortQuotesXlsx(shortRows).toString('base64'), ...choices, previewToken: sp.previewToken, requestId: crypto.randomUUID()});
+  eq([shortCommit.status, shortCommit.json().addedCount, shortCommit.json().unchangedCount], [200, 1, 1], 'imported');
+  const s1200 = await record('Qut-1200');
+  eq([s1200.parent_id, s1200.assigned_to, s1200.data.taxRate, s1200.data.subtotal, s1200.data.discount, s1200.data.tax, s1200.data.total, s1200.data.validUntil, s1200.data.terms, s1200.data._erp.report],
+    ['c101', 'rep', 15, 2000, 100, 285, 2185, '2026-12-03', 'ملاحظات: سعر خاص', 'short'], 'a new quotation of the short report: VAT 15%, valid until its date, the note as its terms');
+  const full1002 = await record('Qut-1002');
+  const changedRows = shortRows.map((row, index) => index === 2 ? row.map((cell, i) => i === 11 ? {t: 'n', v: '5'} : i === 14 || i === 19 ? {t: 'n', v: '1252.5'} : cell) : row);
+  const sp2 = (await shortPost(changedRows)).json();
+  eq(Object.fromEntries(sp2.quotations.map(q => [q.code, q.status])), {'Qut-1200': 'unchanged', 'Qut-1002': 'update'}, 'a changed line of the full report\'s quote: an update');
+  const shortUpdate = await post('owner', {action: 'commit', fileName: 'ReportsQuoteD_synthetic.xlsx', base64: erpShortQuotesXlsx(changedRows).toString('base64'), ...choices, previewToken: sp2.previewToken, requestId: crypto.randomUUID()});
+  eq([shortUpdate.status, shortUpdate.json().updatedCount], [200, 1], 'updated');
+  const kept1002 = await record('Qut-1002');
+  eq([kept1002.version, kept1002.data.items[1].quantity, kept1002.data.taxRate, kept1002.data.discount, kept1002.data.validUntil, kept1002.data.terms, kept1002.data.items[0].description, kept1002.data._erp.report, kept1002.data._erp.importedAt],
+    [full1002.version + 1, 5, full1002.data.taxRate, full1002.data.discount, full1002.data.validUntil, full1002.data.terms, full1002.data.items[0].description, undefined, full1002.data._erp.importedAt], 'the saved VAT rate, discount, validity, terms and description kept');
+  eq([kept1002.data.subtotal, kept1002.data.tax, kept1002.data.total], [19252.5, 2797.88, 21450.38], 'its figures worked from the new lines (net 18,652.50 after the kept discount, VAT 15%)');
   console.log(`erp-quotes-http: ${checks} checks passed`);
 } catch (error) {
   console.error(app.log().slice(-3000));

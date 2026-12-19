@@ -22,6 +22,16 @@
 //   NewSubtotal  the document's total with VAT: Subtotal + VAT_AmountM (NewTotal is per line, not the document's total).
 //   Payment_Terms_Name, Delivery_Term, Document_Note: the quote's terms.
 //
+// The short report («ReportsQuoteD», the owner's file of 2026-12-19: a title row, then 20 columns, .xlsx): Code, Date1, Trans_Type_Code,
+// Emp_Code, Emp_name, CustomerCode, CustomerName, BRA_NAME, Item_Code, Item_Name, Cat_Name, Qty, UnitName, Price, Total, Document_Note,
+// Note, IsDeleted, IsDeletedM, TotalLocalCurrency. It has none of VAT, Subtotal, VAT_AmountM and NewSubtotal (a file with some of them
+// but not all is a damaged full report and is refused as before), no line or document discount, no validity and no terms. The owner
+// chose to import it as it is («انت مش محتاج بيانات اكتر من ده»): a line's discount is Qty × Price − Total (Total never above the gross,
+// and equal to TotalLocalCurrency when the file has it), the quote's net is the sum of its lines' Total, its VAT is ERP_SHORT_REPORT_VAT
+// (the CRM's own quote form's rate; 198 of the 200 quotes the full report had saved, 2026-12-19) worked as the CRM works it, its
+// validity is its date and it has no terms but the note. A quotation saved earlier from the full report keeps what the short report
+// does not carry (its VAT rate, document discount, validity and terms) and takes from it only what it carries (planErpQuotes).
+//
 // A CRM quote (lib/crm.ts schemas.quote) has one discount and one VAT rate: the line discounts and the document's discount become its
 // discount, so the CRM's own sums (quoteTotals) give the same net; the stored subtotal/tax/total are the ERP's figures (subtotal being the
 // gross before discounts, as the CRM prints it), and when the CRM's computation differs from them by more than a halala the quote is
@@ -29,7 +39,7 @@
 import {readWorkbookSheets,ErpWorkbookError,isOfficeEmployee} from './erp-sales';
 import {schemas,quoteTotals,type Member,type Row} from './crm';
 import {customerCodeKey} from './customer-identity';
-import {lineCents} from './decimal-money';
+import {lineCents,percentCents} from './decimal-money';
 
 export class ErpQuotesError extends Error{constructor(message:string){super(message);this.name='ErpQuotesError';}}
 const fail=(message:string):never=>{throw new ErpQuotesError(message);};
@@ -40,6 +50,10 @@ export const ERP_QUOTES_MAX_ROWS=5000;
 export const ERP_QUOTES_MAX_LINES=50;
 const MAX_COLUMNS=300,MAX_CELL=5000,MAX_ELEMENTS=2_000_000;
 export const ERP_QUOTES_NAMESPACE='yourrest-industries:erp-quotes';
+/** The VAT rate of a quotation read from the short report, which carries none (the CRM's own quote form starts at 15). */
+export const ERP_SHORT_REPORT_VAT=15;
+/** Which report a file is: the full quotations report (197 columns, the ERP's figures) or the short one (the lines only). */
+export type ErpQuotesReport='full'|'short';
 
 export type QuoteSheet={rows:{rowNumber:number;cells:string[]}[]};
 export type ErpQuoteLine={row:number;itemCode:string;itemName:string;description:string;category:string;unit:string;quantity:number;price:number;discountCents:number;totalCents:number;vatRate:number};
@@ -47,9 +61,11 @@ export type ErpQuotation={
  key:string;code:string;rows:number[];transactionId:string;no:string;date:string;validUntil:string;dueDate:string;
  customerCode:string;customerName:string;employeeCode:string;employeeName:string;paymentTerms:string;deliveryTerm:string;note:string;
  vatRate:number;netCents:number;taxCents:number;totalCents:number;documentDiscountCents:number;lines:ErpQuoteLine[];problem:string;
+ /** The report it was read from; the short one's VAT rate and totals are worked out, not the ERP's. */
+ report:ErpQuotesReport;
 };
 export type ErpRowProblem={row:number;reason:string};
-export type ErpQuotesFile={quotations:ErpQuotation[];problems:ErpRowProblem[];rowCount:number;deletedRows:number;columns:string[]};
+export type ErpQuotesFile={quotations:ErpQuotation[];problems:ErpRowProblem[];rowCount:number;deletedRows:number;columns:string[];report:ErpQuotesReport};
 
 export function normalizeErpQuoteText(value:unknown){return String(value??'').normalize('NFKC').replace(/[​-‏‪-‮⁦-⁩﻿]/g,'').replace(/\s+/g,' ').trim();}
 /** The key of a quotation number: what makes «Qut-12», «qut-12 » and «Qut-١٢» the same quotation. */
@@ -139,9 +155,11 @@ export function readErpQuotesTable(bytes:Uint8Array):QuoteSheet{
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The columns and the quotations
 // ---------------------------------------------------------------------------------------------------------------------------------
-const REQUIRED=['Code','Trans_Type_Code','Date1','CustomerCode','Emp_Code','Item_Name','Qty','Price','Total','VAT','Subtotal','VAT_AmountM','NewSubtotal'] as const;
-const OPTIONAL=['Expiration_Date','Due_Date','Transaction_ID','No','CustomerName','Emp_name','Item_Code','Barcode','Description','Cat_Name','UnitName','Discount_Amount','Discount_Amount_M','Payment_Terms_Name','Delivery_Term','Document_Note','IsDeleted','CurrencyCode','Exchange_Rate'] as const;
-type Column=typeof REQUIRED[number]|typeof OPTIONAL[number];
+const REQUIRED=['Code','Trans_Type_Code','Date1','CustomerCode','Emp_Code','Item_Name','Qty','Price','Total'] as const;
+/** The document's figures: all four make the full report, none the short one; some but not all is a damaged file. */
+const DOCUMENT_TOTALS=['VAT','Subtotal','VAT_AmountM','NewSubtotal'] as const;
+const OPTIONAL=['Expiration_Date','Due_Date','Transaction_ID','No','CustomerName','Emp_name','Item_Code','Barcode','Description','Cat_Name','UnitName','Discount_Amount','Discount_Amount_M','Payment_Terms_Name','Delivery_Term','Document_Note','IsDeleted','IsDeletedM','CurrencyCode','Exchange_Rate','TotalLocalCurrency'] as const;
+type Column=typeof REQUIRED[number]|typeof DOCUMENT_TOTALS[number]|typeof OPTIONAL[number];
 const key=(value:string)=>normalizeErpQuoteText(value).toLowerCase();
 function headerIndex(cells:string[]){const keys=cells.map(key);return keys.includes('code')&&keys.includes('trans_type_code');}
 /** Header-level fields every line of one quotation must repeat. */
@@ -186,10 +204,12 @@ export function parseErpQuotes(sheet:QuoteSheet):ErpQuotesFile{
  const headerAt=sheet.rows.slice(0,25).findIndex(r=>headerIndex(r.cells));
  if(headerAt<0)fail('لم يُعثر على عناوين تقرير عروض الأسعار من ERP (العمودان Code و Trans_Type_Code)؛ استخدم تقرير عروض الأسعار الأصلي.');
  const header=sheet.rows[headerAt].cells.map(key),columns={} as Record<Column,number>;
- for(const name of [...REQUIRED,...OPTIONAL]){
+ const report:ErpQuotesReport=DOCUMENT_TOTALS.some(name=>header.includes(key(name)))?'full':'short';
+ const required:readonly string[]=report==='full'?[...REQUIRED,...DOCUMENT_TOTALS]:REQUIRED;
+ for(const name of [...REQUIRED,...DOCUMENT_TOTALS,...OPTIONAL]){
   const index=header.indexOf(key(name));
   if(index>=0&&header.lastIndexOf(key(name))!==index)fail(`عمود مكرر في ملف عروض الأسعار: ${name}`);
-  if(index<0&&(REQUIRED as readonly string[]).includes(name))fail(`عمود مطلوب غير موجود في ملف عروض الأسعار: ${name}`);
+  if(index<0&&required.includes(name))fail(`عمود مطلوب غير موجود في ملف عروض الأسعار: ${name}`);
   columns[name]=index;
  }
  const groups=new Map<string,{code:string;rows:{row:number;get:(c:Column)=>string}[]}>(),problems:ErpRowProblem[]=[];
@@ -202,7 +222,8 @@ export function parseErpQuotes(sheet:QuoteSheet):ErpQuotesFile{
   if(rowCount>ERP_QUOTES_MAX_ROWS)fail(`الحد الأقصى ${ERP_QUOTES_MAX_ROWS} بند في الملف`);
   const type=get('Trans_Type_Code');
   if(key(type)!=='qut')fail(`هذا الملف ليس تقرير عروض أسعار من ERP: نوع الحركة في السطر ${row} هو «${type.slice(0,30)||'—'}» وليس «Qut». صدّر تقرير عروض الأسعار.`);
-  if(truthy(get('IsDeleted'))){deletedRows++;continue;}
+  // IsDeletedM is the document's own deletion (the «M» columns are the document's): its lines are left out like a deleted line.
+  if(truthy(get('IsDeleted'))||truthy(get('IsDeletedM'))){deletedRows++;continue;}
   const code=get('Code');
   if(!code){problems.push({row,reason:'سطر بلا رقم عرض (Code)'});continue;}
   const k=erpQuoteKey(code),group=groups.get(k)||{code,rows:[]};group.rows.push({row,get});groups.set(k,group);
@@ -212,7 +233,7 @@ export function parseErpQuotes(sheet:QuoteSheet):ErpQuotesFile{
   const first=group.rows[0],rows=group.rows.map(r=>r.row);
   const q:ErpQuotation={key:k,code:group.code.slice(0,100),rows,transactionId:first.get('Transaction_ID').slice(0,100),no:first.get('No').slice(0,100),date:'',validUntil:'',dueDate:'',
    customerCode:first.get('CustomerCode').slice(0,100),customerName:first.get('CustomerName').slice(0,250),employeeCode:first.get('Emp_Code').slice(0,100),employeeName:first.get('Emp_name').slice(0,200),
-   paymentTerms:first.get('Payment_Terms_Name'),deliveryTerm:first.get('Delivery_Term'),note:first.get('Document_Note'),vatRate:0,netCents:0,taxCents:0,totalCents:0,documentDiscountCents:0,lines:[],problem:''};
+   paymentTerms:first.get('Payment_Terms_Name'),deliveryTerm:first.get('Delivery_Term'),note:first.get('Document_Note'),vatRate:0,netCents:0,taxCents:0,totalCents:0,documentDiscountCents:0,lines:[],problem:'',report};
   try{
    const mixed=HEADER_FIELDS.filter(field=>columns[field]>=0&&group.rows.some(r=>key(r.get(field))!==key(first.get(field))));
    if(mixed.length)fail(`بنود هذا العرض تختلف في بيانات الرأس (${mixed.join('، ')})`);
@@ -223,18 +244,27 @@ export function parseErpQuotes(sheet:QuoteSheet):ErpQuotesFile{
    const currency=key(first.get('CurrencyCode'));if(currency&&currency!=='sar')fail('عملة العرض ليست الريال السعودي (SAR)');
    const exchange=first.get('Exchange_Rate');if(exchange&&numberOf(exchange,'Exchange_Rate',first.row)!==1)fail('سعر التعادل ليس 1');
    if(group.rows.length>ERP_QUOTES_MAX_LINES)fail(`العرض يحتوي ${group.rows.length} بندًا والحد ${ERP_QUOTES_MAX_LINES} بندًا للعرض الواحد`);
-   q.vatRate=numberOf(first.get('VAT'),'VAT',first.row);
-   if(q.vatRate<0||q.vatRate>100)fail('نسبة الضريبة (VAT) خارج المدى 0–100');
-   q.netCents=centsOf(first.get('Subtotal'),'Subtotal',first.row);q.taxCents=centsOf(first.get('VAT_AmountM'),'VAT_AmountM',first.row);q.totalCents=centsOf(first.get('NewSubtotal'),'NewSubtotal',first.row);
+   if(report==='full'){
+    q.vatRate=numberOf(first.get('VAT'),'VAT',first.row);
+    if(q.vatRate<0||q.vatRate>100)fail('نسبة الضريبة (VAT) خارج المدى 0–100');
+    q.netCents=centsOf(first.get('Subtotal'),'Subtotal',first.row);q.taxCents=centsOf(first.get('VAT_AmountM'),'VAT_AmountM',first.row);q.totalCents=centsOf(first.get('NewSubtotal'),'NewSubtotal',first.row);
+   }else q.vatRate=ERP_SHORT_REPORT_VAT;
    q.documentDiscountCents=centsOf(first.get('Discount_Amount_M'),'Discount_Amount_M',first.row);
    for(const {row,get} of group.rows){
     const name=get('Item_Name')||get('Description');if(!name)fail(`السطر ${row}: اسم الصنف (Item_Name) فارغ`);
     const quantity=numberOf(get('Qty'),'الكمية (Qty)',row),price=numberOf(get('Price'),'السعر (Price)',row);
-    const discountCents=centsOf(get('Discount_Amount'),'خصم البند (Discount_Amount)',row),totalCents=centsOf(get('Total'),'Total',row);
+    const totalCents=centsOf(get('Total'),'Total',row);
     if(!(quantity>0))fail(`السطر ${row}: الكمية يجب أن تكون أكبر من صفر`);
+    if(columns.TotalLocalCurrency>=0&&get('TotalLocalCurrency')&&Math.abs(centsOf(get('TotalLocalCurrency'),'TotalLocalCurrency',row)-totalCents)>1)fail(`السطر ${row}: إجمالي البند (Total) لا يساوي إجماليه بالعملة المحلية (TotalLocalCurrency)`);
+    // A file without the line's discount (the short report) gives it as what the line's Total is below Qty × Price.
+    let discountCents:number;
+    if(columns.Discount_Amount>=0)discountCents=centsOf(get('Discount_Amount'),'خصم البند (Discount_Amount)',row);
+    else{const gross=price>=0?lineCents(quantity,price):0;if(totalCents-gross>1)fail(`السطر ${row}: إجمالي البند (Total) أكبر من الكمية × السعر`);discountCents=Math.max(0,gross-totalCents);}
     if(price<0||discountCents<0||totalCents<0)fail(`السطر ${row}: قيمة سالبة في السعر أو الخصم أو الإجمالي`);
     q.lines.push({row,itemCode:(get('Item_Code')||get('Barcode')).slice(0,100),itemName:get('Item_Name'),description:get('Item_Name')?get('Description'):'',category:get('Cat_Name').slice(0,200),unit:get('UnitName').slice(0,100),quantity,price,discountCents,totalCents,vatRate:q.vatRate});
    }
+   // The short report's figures, worked as the CRM works a quote (lib/crm.ts quoteTotals: the VAT on the net, to the halala).
+   if(report==='short'){q.netCents=q.lines.reduce((s,l)=>s+l.totalCents,0)-q.documentDiscountCents;q.taxCents=percentCents(q.netCents,q.vatRate);q.totalCents=q.netCents+q.taxCents;}
    if([q.netCents,q.taxCents,q.totalCents,q.documentDiscountCents].some(n=>n<0))fail('قيمة سالبة في إجماليات العرض');
    // The document must add up, as the owner's file does: the lines' net less the document's discount is Subtotal, its VAT is VAT_AmountM
    // and with it NewSubtotal (one halala per line of rounding allowed). A file that does not is read wrong, and nothing of it is guessed.
@@ -247,7 +277,7 @@ export function parseErpQuotes(sheet:QuoteSheet):ErpQuotesFile{
   quotations.push(q);
  }
  if(!quotations.length&&!problems.length)fail('الملف لا يحتوي بنود عروض أسعار قابلة للقراءة.');
- return {quotations,problems,rowCount,deletedRows,columns:sheet.rows[headerAt].cells};
+ return {quotations,problems,rowCount,deletedRows,columns:sheet.rows[headerAt].cells,report};
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -280,7 +310,27 @@ export function canonicalQuoteFields(data:Record<string,unknown>|QuoteFields){
 }
 export async function sha256(text:string){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');}
 /** The ERP's own content of a quotation (what a newer export can change), whatever the CRM maps it to. */
-export const erpQuoteSourceHash=(q:ErpQuotation)=>sha256(JSON.stringify([q.code,q.transactionId,q.no,q.date,q.validUntil,q.dueDate,q.customerCode,q.customerName,q.employeeCode,q.employeeName,q.paymentTerms,q.deliveryTerm,q.note,q.vatRate,q.netCents,q.taxCents,q.totalCents,q.documentDiscountCents,q.lines.map(l=>[l.itemCode,l.itemName,l.description,l.category,l.unit,l.quantity,l.price,l.discountCents,l.totalCents])]));
+export const erpQuoteSourceHash=(q:ErpQuotation)=>sha256(JSON.stringify([q.code,q.transactionId,q.no,q.date,q.validUntil,q.dueDate,q.customerCode,q.customerName,q.employeeCode,q.employeeName,q.paymentTerms,q.deliveryTerm,q.note,q.vatRate,q.netCents,q.taxCents,q.totalCents,q.documentDiscountCents,q.lines.map(l=>[l.itemCode,l.itemName,l.description,l.category,l.unit,l.quantity,l.price,l.discountCents,l.totalCents]),
+ // The short report's content is its own (the full report's hashes, saved since 2026-11-11, stay as they were).
+ ...(q.report==='short'?['short']:[])]));
+/** A quotation of the short report over a quote saved from the full report: what the short report does not carry stays as saved (the VAT
+ *  rate, the document's discount, the validity, the terms, a line's description after its item name, the ERP's transaction, number and
+ *  due date); its lines, date, customer and employee are the file's, and the figures are worked from them as the CRM works them. */
+export function keepSavedFields(q:ErpQuotation,saved:Record<string,unknown>,prior:Partial<ErpQuoteMarker>):{quotation:ErpQuotation;terms:string;problem:string}{
+ const rate=Number(saved.taxRate),vatRate=saved.taxRate!==undefined&&saved.taxRate!==''&&Number.isFinite(rate)&&rate>=0&&rate<=100?rate:q.vatRate;
+ const documentDiscountCents=Math.max(0,Math.round(Number(prior.documentDiscount)*100)||0);
+ const items=Array.isArray(saved.items)?saved.items as Record<string,unknown>[]:[];
+ const lines=q.lines.map((line,index)=>{
+  const savedText=String(items[index]?.description??''),head=line.itemName+' — ';
+  return {...line,vatRate,description:line.description||(line.itemName&&savedText.startsWith(head)?savedText.slice(head.length):'')};
+ });
+ // The same net as saved keeps the ERP's own VAT amount (it may differ from the CRM's by a halala), so the same quote is not rewritten.
+ const netCents=lines.reduce((s,l)=>s+l.totalCents,0)-documentDiscountCents,worked=netCents>=0?percentCents(netCents,vatRate):0;
+ const savedTax=Math.round(Number(saved.tax)*100),taxCents=netCents===Math.round(Number(prior.net)*100)&&Number.isFinite(savedTax)&&Math.abs(savedTax-worked)<=1?savedTax:worked;
+ const quotation:ErpQuotation={...q,lines,vatRate,documentDiscountCents,netCents,taxCents,totalCents:netCents+taxCents,validUntil:typeof saved.validUntil==='string'?saved.validUntil:'',
+  transactionId:q.transactionId||String(prior.transactionId??''),no:q.no||String(prior.no??''),dueDate:q.dueDate||String(prior.dueDate??'')};
+ return {quotation,terms:String(saved.terms??''),problem:netCents<0?'خصم العرض المحفوظ من تقرير عروض الأسعار الكامل أكبر من صافي بنوده في هذا الملف':''};
+}
 /** The CRM record's id of a quotation: one per quotation number, whoever imports it (two imports racing write one record). */
 export const erpQuoteRecordId=async(key:string)=>'erp-quote-'+(await sha256(ERP_QUOTES_NAMESPACE+':'+key)).slice(0,32);
 
@@ -308,7 +358,9 @@ export const ERP_QUOTE_REASONS={
  officeMarked:'مبيعات مكتب (تحديد الموظف): مستبعدة ولا تُحتسب لأي مندوب',
  officeMarkedSaved:'مبيعات مكتب (تحديد الموظف): مستبعدة؛ العرض المحفوظ سابقًا يبقى كما هو',
 } as const;
-export type ErpQuoteMarker={source:'erp';key:string;code:string;transactionId:string;no:string;customerCode:string;customerName:string;employeeCode:string;employeeName:string;dueDate:string;lineDiscount:number;documentDiscount:number;net:number;crmTotals:{subtotal:number;tax:number;total:number};totalsDiffer:boolean;validUntilAdjusted:boolean;sourceHash:string;appliedHash:string;importedAt:string;importedBy:string;importedByName:string;updatedAt:string;updatedBy:string;updatedByName:string;importId:string;fileName:string};
+export type ErpQuoteMarker={source:'erp';key:string;code:string;transactionId:string;no:string;customerCode:string;customerName:string;employeeCode:string;employeeName:string;dueDate:string;lineDiscount:number;documentDiscount:number;net:number;crmTotals:{subtotal:number;tax:number;total:number};totalsDiffer:boolean;validUntilAdjusted:boolean;sourceHash:string;appliedHash:string;importedAt:string;importedBy:string;importedByName:string;updatedAt:string;updatedBy:string;updatedByName:string;importId:string;fileName:string;
+ /** «short»: made by the short report and never by the full one, so a newer short report may set its VAT rate, validity and terms. */
+ report?:'short'};
 export type ErpQuotePlanEntry={
  key:string;code:string;rows:number[];date:string;customerCode:string;customerName:string;employeeCode:string;employeeName:string;lineCount:number;totalCents:number;
  status:ErpQuoteStatus;reason:string;recordId:string;version:number;customerId:string;customerLabel:string;repId:string;repName:string;branch:string;totalsDiffer:boolean;
@@ -351,11 +403,17 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
   if(!repId){refuse(ERP_QUOTE_REASONS.unmapped);continue;}
   if(!rep){refuse(ERP_QUOTE_REASONS.repOutside);continue;}
   if(!existing&&byNumber.has(q.key)){refuse(ERP_QUOTE_REASONS.numberTaken);continue;}
-  const {fields,crm,differ,lineDiscountCents,validUntilAdjusted}=erpQuoteFields(q);entry.totalsDiffer=differ;
+  // The short report over a quote the full report saved keeps what it does not carry (keepSavedFields).
+  const savedMarker=existing?.kind==='quote'&&existing.data?._erp&&typeof existing.data._erp==='object'?existing.data._erp as Partial<ErpQuoteMarker>:null;
+  const keep=q.report==='short'&&savedMarker?.source==='erp'&&savedMarker.report!=='short'?keepSavedFields(q,existing!.data,savedMarker):null;
+  if(keep?.problem){refuse(keep.problem);continue;}
+  const source=keep?.quotation||q;
+  const {fields,crm,differ,lineDiscountCents,validUntilAdjusted}=erpQuoteFields(source);entry.totalsDiffer=differ;
+  if(keep)fields.terms=keep.terms;
   const checked=schemas.quote.safeParse(fields);
   if(!checked.success){refuse(checked.error.issues.map(issue=>issue.message).join(' • '));continue;}
   const sourceHash=await erpQuoteSourceHash(q),appliedHash=await sha256(canonicalQuoteFields(fields));
-  const marker=(prior?:ErpQuoteMarker):ErpQuoteMarker=>({source:'erp',key:q.key,code:q.code,transactionId:q.transactionId,no:q.no,customerCode:q.customerCode,customerName:q.customerName,employeeCode:q.employeeCode,employeeName:q.employeeName,dueDate:q.dueDate,lineDiscount:lineDiscountCents/100,documentDiscount:q.documentDiscountCents/100,net:q.netCents/100,crmTotals:crm,totalsDiffer:differ,validUntilAdjusted,sourceHash,appliedHash,importedAt:prior?.importedAt||input.now,importedBy:prior?.importedBy||input.importer.id,importedByName:prior?.importedByName||input.importer.name,updatedAt:input.now,updatedBy:input.importer.id,updatedByName:input.importer.name,importId:input.importId,fileName:input.fileName.slice(0,255)});
+  const marker=(prior?:ErpQuoteMarker):ErpQuoteMarker=>({source:'erp',key:q.key,code:q.code,transactionId:source.transactionId,no:source.no,customerCode:q.customerCode,customerName:q.customerName,employeeCode:q.employeeCode,employeeName:q.employeeName,dueDate:source.dueDate,lineDiscount:lineDiscountCents/100,documentDiscount:source.documentDiscountCents/100,net:source.netCents/100,crmTotals:crm,totalsDiffer:differ,validUntilAdjusted,sourceHash,appliedHash,importedAt:prior?.importedAt||input.now,importedBy:prior?.importedBy||input.importer.id,importedByName:prior?.importedByName||input.importer.name,updatedAt:input.now,updatedBy:input.importer.id,updatedByName:input.importer.name,importId:input.importId,fileName:input.fileName.slice(0,255),...(q.report==='short'&&!keep?{report:'short' as const}:{})});
   const data:Record<string,unknown>={...fields,performedBy:rep.id,recordedByEmail:'',_erp:marker()};
   if(!existing){entry.status='new';entry.reason=ERP_QUOTE_REASONS.new;entry.data=data;continue;}
   if(existing.kind!=='quote'||!existing.data?._erp){refuse(ERP_QUOTE_REASONS.numberTaken);continue;}
@@ -364,7 +422,8 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
   // Edited by hand after the import (its quote fields are no longer what the import wrote): left as it is, whatever the file says.
   if(await sha256(canonicalQuoteFields(existing.data))!==prior.appliedHash){entry.status='edited';entry.reason=ERP_QUOTE_REASONS.edited;continue;}
   if(existing.parentId!==customer.id){refuse(ERP_QUOTE_REASONS.customerChanged);continue;}
-  if(prior.sourceHash===sourceHash&&prior.appliedHash===appliedHash&&existing.assignedTo===rep.id&&existing.data.performedBy===rep.id&&existing.branch===customer.branch){entry.status='unchanged';entry.reason=ERP_QUOTE_REASONS.unchanged;continue;}
+  // Over a quote the full report saved, the short report's content hash is not the full one's: the quote as it stays decides.
+  if((prior.sourceHash===sourceHash||!!keep)&&prior.appliedHash===appliedHash&&existing.assignedTo===rep.id&&existing.data.performedBy===rep.id&&existing.branch===customer.branch){entry.status='unchanged';entry.reason=ERP_QUOTE_REASONS.unchanged;continue;}
   entry.status='update';entry.reason=ERP_QUOTE_REASONS.update;entry.before={...fieldsOf(existing.data),repId:existing.assignedTo};
   entry.data={...existing.data,...data,_erp:marker(prior)};
  }
