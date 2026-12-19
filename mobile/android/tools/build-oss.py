@@ -96,7 +96,7 @@ def main() -> None:
     parser.add_argument('--out', type=Path, required=True, help='Output directory outside source tree')
     parser.add_argument('--keystore', type=Path, required=True, help='Private PKCS12 release key')
     parser.add_argument('--storepass-file', type=Path, required=True, help='Private UTF-8 key password file')
-    parser.add_argument('--alias', default='yourrest-crm')
+    parser.add_argument('--alias', default='gsco-crm')
     args = parser.parse_args()
     project = Path(__file__).resolve().parents[1]
     main_source = project / 'app/src/main'
@@ -119,7 +119,7 @@ def main() -> None:
     artifacts = {name: download(args.cache, name) for name in ARTIFACTS}
     java, javac = args.jdk / 'bin/java', args.jdk / 'bin/javac'
     framework = artifacts['android-all-15-robolectric-12650502.jar']
-    with tempfile.TemporaryDirectory(prefix='yourrest-android-build-') as temp:
+    with tempfile.TemporaryDirectory(prefix='gsco-android-build-') as temp:
         work = Path(temp)
         aapt = work / 'aapt2'
         with zipfile.ZipFile(artifacts['aapt2-linux.jar']) as z: aapt.write_bytes(z.read('aapt2'))
@@ -129,6 +129,13 @@ def main() -> None:
         ET.register_namespace('android', 'http://schemas.android.com/apk/res/android')
         manifest = ET.parse(main_source / 'AndroidManifest.xml')
         manifest.getroot().set('package', package)
+        # Match Gradle's applicationId placeholder for the private camera provider authority.
+        for element in manifest.iter():
+            for key, value in list(element.attrib.items()):
+                value = value.replace('${applicationId}', package)
+                if '${' in value:
+                    raise RuntimeError('Unsupported Android manifest placeholder')
+                element.set(key, value)
         manifest_path = work / 'AndroidManifest.xml'
         manifest.write(manifest_path, encoding='utf-8', xml_declaration=True)
         resources, linked = work / 'resources.zip', work / 'resources.apk'

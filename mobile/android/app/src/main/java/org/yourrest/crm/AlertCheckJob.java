@@ -6,53 +6,54 @@ import android.app.job.JobScheduler;
 import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
-import android.webkit.CookieManager;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** The background alert check (AlertJobRules says the rules): a periodic, persisted JobScheduler job with a network constraint (the
- *  platform's own scheduler; the app carries no WorkManager, and none was added), so Android batches it under Doze and app-standby limits.
- *  It never opens GPS, asks no permission and starts no service: inside the work window it asks the complaint feed and the
- *  customer-service-request feed once each (each at most every ten minutes) and ends. It cancels itself when the phone holds no session;
- *  signing out cancels it; opening the app or loading a CRM page schedules it again. Uses only permissions the app already declares
- *  (RECEIVE_BOOT_COMPLETED for a persisted job, ACCESS_NETWORK_STATE for the network constraint). */
+/** 1.4.9 (owner 2026-11-15): the background alert check. A periodic, persisted JobScheduler job (the platform's own scheduler; the app
+ * carries no WorkManager) with a network constraint, so Android batches it under Doze and app-standby limits. It never opens GPS or
+ * starts a service: it asks the three alert feeds once each (inside the work window, each at most every ten minutes) and ends. It
+ * cancels itself when no member is signed in; signing out from the app cancels it; opening the app schedules it again. */
 public final class AlertCheckJob extends JobService {
-    private volatile JobParameters active;
+    private JobParameters active;
 
-    static void schedule(Context context) {
-        try {
-            JobScheduler jobs = context.getSystemService(JobScheduler.class);
-            if (jobs == null || jobs.getPendingJob(AlertJobRules.JOB_ID) != null) return;
-            jobs.schedule(new JobInfo.Builder(AlertJobRules.JOB_ID, new ComponentName(context, AlertCheckJob.class))
+    static void schedule(Context context){
+        JobScheduler jobs=context.getSystemService(JobScheduler.class);
+        if(jobs==null||jobs.getPendingJob(AlertJobRules.JOB_ID)!=null)return;
+        try{
+            jobs.schedule(new JobInfo.Builder(AlertJobRules.JOB_ID,new ComponentName(context,AlertCheckJob.class))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPeriodic(AlertJobRules.PERIOD_MS)
                     .setPersisted(true)
                     .build());
-        } catch (RuntimeException refused) {
-            // A scheduler that refuses (job quota, a restricted profile) leaves the alerts to the app and the tracking service, as before.
+        }catch(RuntimeException refused){
+            // A scheduler that refuses (job quota, restricted profile) leaves the alerts to the app and the tracking service.
         }
     }
-    static void cancel(Context context) {
-        try { JobScheduler jobs = context.getSystemService(JobScheduler.class); if (jobs != null) jobs.cancel(AlertJobRules.JOB_ID); }
-        catch (RuntimeException ignored) { /* nothing scheduled */ }
+    static void cancel(Context context){
+        JobScheduler jobs=context.getSystemService(JobScheduler.class);
+        if(jobs!=null)jobs.cancel(AlertJobRules.JOB_ID);
     }
-    static boolean signedIn() {
-        try { return AlertJobRules.signedIn(CookieManager.getInstance().getCookie(RouteRules.ORIGIN)); }
-        catch (RuntimeException unavailable) { return false; }
+    static boolean signedIn(Context context){
+        String[] members=new String[AlertJobRules.STORES.length];
+        for(int i=0;i<members.length;i++)members[i]=context.getSharedPreferences(AlertJobRules.STORES[i],Context.MODE_PRIVATE).getString("member","");
+        return AlertJobRules.signedIn(members);
     }
 
-    @Override public boolean onStartJob(JobParameters parameters) {
-        if (!signedIn()) { cancel(this); return false; }
-        if (!AlertJobRules.shouldPoll(System.currentTimeMillis())) return false;
-        active = parameters;
-        AtomicInteger left = new AtomicInteger(2);
-        Runnable done = () -> { if (left.decrementAndGet() == 0 && active == parameters) { active = null; jobFinished(parameters, false); } };
-        ServiceAlerts.pollInBackground(this, done);
-        ComplaintAlerts.get(this).pollInBackground(done);
+    @Override public boolean onStartJob(JobParameters parameters){
+        if(!signedIn(this)){cancel(this);return false;}
+        long now=System.currentTimeMillis();
+        if(!AlertJobRules.shouldPoll(now))return false;
+        active=parameters;
+        AtomicInteger left=new AtomicInteger(3);
+        Runnable done=()->{if(left.decrementAndGet()==0&&active==parameters){active=null;jobFinished(parameters,false);}};
+        ServiceAlerts.get(this).pollInBackground(now,done);
+        ReviewAlerts.get(this).pollInBackground(now,done);
+        ComplaintAlerts.get(this).pollInBackground(now,done);
         return true;
     }
-    @Override public boolean onStopJob(JobParameters parameters) {
-        // Each feed request is bounded by its own timeouts; a stopped check waits for the next period.
-        if (active == parameters) active = null;
+
+    @Override public boolean onStopJob(JobParameters parameters){
+        // Each feed request is bounded by its own timeouts; a stopped check simply waits for the next period.
+        if(active==parameters)active=null;
         return false;
     }
 }

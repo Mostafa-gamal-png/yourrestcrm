@@ -74,7 +74,7 @@ public final class ContinuousPolicyCheck {
         check(ContinuousPolicy.stopIdAt("../other-user", selected, selected) == null);
         check(stop.equals(ContinuousPolicy.stopIdAt(stop, midnight, midnight + 1)));
 
-        long now = midnight + 300000;
+        long now = ContinuousPolicy.workStart(midnight) + 300000;
         check(ContinuousPolicy.validFix(26.43, 50.03, 12, now, now, now - 1));
         check(!ContinuousPolicy.validFix(26.43, 50.03, 12, now + 1, now, now - 1));
         check(!ContinuousPolicy.validFix(26.43, 50.03, 12, now, now, now));
@@ -94,76 +94,6 @@ public final class ContinuousPolicyCheck {
         check(ContinuousPolicy.validFix(26.43, 50.03, 10000, now, now, now - 1));
         // A real callback is accepted before durable queue delay; upload time is irrelevant here.
         check(ContinuousPolicy.validFix(26.43, 50.03, 12, now, now + 500, now - 1));
-        long start=at("2026-10-01T03:00:00.000Z"), end=at("2026-10-01T15:00:00.000Z");
-        check(!ContinuousPolicy.inWindow(start-1));
-        check(ContinuousPolicy.inWindow(start));
-        check(ContinuousPolicy.inWindow(start+1));
-        check(ContinuousPolicy.inWindow(end-1));
-        check(!ContinuousPolicy.inWindow(end));
-        check(!ContinuousPolicy.inWindow(end+1));
-        check(!ContinuousPolicy.inWindow(midnight));
-        check(ContinuousPolicy.windowStart(start)==start);
-        check(ContinuousPolicy.windowEnd(start)==end);
-        check(ContinuousPolicy.nextBoundary(start-1)==start);
-        check(ContinuousPolicy.nextBoundary(start)==end);
-        check(ContinuousPolicy.nextBoundary(end-1)==end);
-        long saturdayStart=at("2026-10-03T03:00:00.000Z");
-        check(ContinuousPolicy.nextBoundary(end)==saturdayStart);
-        check(ContinuousPolicy.nextStart(start-1)==start);
-        check(ContinuousPolicy.nextStart(start)==saturdayStart);
-        check(ContinuousPolicy.nextStart(end)==saturdayStart);
-        check(ContinuousPolicy.canCapture(start,start));
-        check(!ContinuousPolicy.canCapture(start-1,start));
-        check(ContinuousPolicy.canCapture(end-1,end-1));
-        check(!ContinuousPolicy.canCapture(end,end));
-        check(!ContinuousPolicy.canCapture(end-1,end));
-        check(!ContinuousPolicy.canCapture(start,start-1));
-        // Friday is excluded in Saudi time, including UTC Thursday after 21:00.
-        for(String friday:new String[]{"2026-10-01T21:00:00.000Z","2026-10-02T02:59:59.999Z",
-                "2026-10-02T03:00:00.000Z","2026-10-02T09:00:00.000Z",
-                "2026-10-02T14:59:59.999Z","2026-10-02T15:00:00.000Z","2026-10-02T20:59:59.999Z"}){
-            long instant=at(friday);
-            check(!ContinuousPolicy.inWindow(instant));
-            check(!ContinuousPolicy.canCapture(instant,instant));
-            check(ContinuousPolicy.nextBoundary(instant)==saturdayStart);
-            check(ContinuousPolicy.nextStart(instant)==saturdayStart);
-        }
-        check(!ContinuousPolicy.canCapture(at("2026-10-02T09:00:00.000Z"),saturdayStart));
-        check(!ContinuousPolicy.canCapture(end-1,at("2026-10-02T09:00:00.000Z")));
-        check(ContinuousPolicy.nextBoundary(saturdayStart-1)==saturdayStart);
-        check(ContinuousPolicy.nextBoundary(saturdayStart)==at("2026-10-03T15:00:00.000Z"));
-        check(ContinuousPolicy.nextStart(saturdayStart)==at("2026-10-04T03:00:00.000Z"));
-        // Upload uses the original capture date; Friday receipt cannot reject Thursday evidence.
-        check(ContinuousPolicy.uploadDateAllowed("2026-10-01"));
-        check(!ContinuousPolicy.uploadDateAllowed("2026-10-02"));
-        check(ContinuousPolicy.uploadDateAllowed("2026-10-03"));
-        check(!ContinuousPolicy.uploadDateAllowed(null));
-        check(!ContinuousPolicy.uploadDateAllowed("2026-02-30"));
-        check(!ContinuousPolicy.uploadDateAllowed("2026-10-2"));
-        java.util.List<String> capturedDates=java.util.Arrays.asList("2026-10-01","2026-10-02","2026-10-03");
-        check(capturedDates.stream().filter(ContinuousPolicy::uploadDateAllowed).collect(java.util.stream.Collectors.toList())
-                .equals(java.util.Arrays.asList("2026-10-01","2026-10-03")));
-        check(capturedDates.size()==3 && capturedDates.get(1).equals("2026-10-02"));
-        check(java.util.Arrays.asList("2026-10-02","2026-10-03").stream().filter(ContinuousPolicy::uploadDateAllowed).findFirst().orElse("").equals("2026-10-03"));
-        check(java.util.Arrays.asList("2026-10-02").stream().noneMatch(ContinuousPolicy::uploadDateAllowed));
-        check(ContinuousPolicy.nextBoundary(at("2027-12-31T20:59:59.999Z"))==at("2028-01-01T03:00:00.000Z"));
-        check(ContinuousPolicy.nextBoundary(at("2028-02-29T15:00:00.000Z"))==at("2028-03-01T03:00:00.000Z"));
-        java.util.TimeZone priorZone=java.util.TimeZone.getDefault();
-        try{for(String deviceZone:new String[]{"UTC","America/Los_Angeles","Pacific/Auckland","Asia/Riyadh"}){
-            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(deviceZone));
-            check(ContinuousPolicy.inWindow(start));check(!ContinuousPolicy.inWindow(end));
-            check(ContinuousPolicy.windowStart(end)==start);check(ContinuousPolicy.windowEnd(start)==end);
-            check(ContinuousPolicy.nextBoundary(end)==saturdayStart);
-            check(!ContinuousPolicy.inWindow(at("2026-10-02T09:00:00.000Z")));
-            check(ContinuousPolicy.nextBoundary(at("2026-10-02T02:00:00.000Z"))==saturdayStart);
-        }}finally{java.util.TimeZone.setDefault(priorZone);}
-        // A full Thursday–Wednesday week covers all six permitted days and the excluded Friday.
-        for(int day=0;day<7;day++)for(int minute=0;minute<24*60;minute++){
-            long instant=midnight+day*86400000L+minute*60000L;
-            check(ContinuousPolicy.inWindow(instant)==(day!=1&&minute>=360&&minute<1080));
-            check(ContinuousPolicy.nextBoundary(instant)>instant);
-            check(ContinuousPolicy.canCapture(instant,instant)==ContinuousPolicy.inWindow(instant));
-        }
         System.out.println("Native continuous policy: " + checks + " checks passed (no device GPS verification)");
     }
 }

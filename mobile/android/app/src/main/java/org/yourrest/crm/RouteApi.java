@@ -15,7 +15,7 @@ final class RouteApi {
         Failure(int status,String message){super(message);this.status=status;}
     }
     JSONObject call(JSONObject body) throws Exception {
-        HttpsURLConnection connection=(HttpsURLConnection)new URL(RouteRules.ORIGIN+"/api/mobile-route").openConnection();
+        HttpsURLConnection connection=(HttpsURLConnection)new URL(RouteRules.ORIGIN+"/api/crm/mobile-route").openConnection();
         connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(15000);connection.setReadTimeout(20000);
         connection.setRequestProperty("Accept","application/json");connection.setRequestProperty("Origin",RouteRules.ORIGIN);
         connection.setRequestProperty("Cache-Control","no-store");

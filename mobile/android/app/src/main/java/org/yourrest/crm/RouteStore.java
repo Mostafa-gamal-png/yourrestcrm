@@ -10,54 +10,61 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import java.util.UUID;
 
-/** App-private durable outbox. Capacity blocks new fixes; pending evidence is never evicted. */
+/** App-private, bounded durable outbox. It contains no session cookies or passwords. */
 final class RouteStore extends SQLiteOpenHelper {
-    static final int MAX_POINTS = 100000;
-    RouteStore(Context context) { super(context, "route-outbox.db", null, 2); }
+    static final int MAX_POINTS = 12000;
+    RouteStore(Context context) { super(context, "route-outbox.db", null, 1); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-        db.execSQL("CREATE TABLE points (id TEXT PRIMARY KEY, captured INTEGER NOT NULL, body TEXT NOT NULL, binding_known INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE points (id TEXT PRIMARY KEY, captured INTEGER NOT NULL, body TEXT NOT NULL)");
         db.execSQL("CREATE INDEX point_order ON points(captured,id)");
-        db.execSQL("CREATE TABLE gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, reason TEXT NOT NULL, at TEXT NOT NULL, stop_id TEXT, binding_known INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE gaps (id INTEGER PRIMARY KEY AUTOINCREMENT, reason TEXT NOT NULL, at TEXT NOT NULL)");
     }
-    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) { if(oldVersion==1&&newVersion==2){db.execSQL("ALTER TABLE points ADD COLUMN binding_known INTEGER NOT NULL DEFAULT 0");db.execSQL("UPDATE points SET binding_known=1 WHERE INSTR(body,'\"stopId\":')>0");db.execSQL("ALTER TABLE gaps ADD COLUMN stop_id TEXT");db.execSQL("ALTER TABLE gaps ADD COLUMN binding_known INTEGER NOT NULL DEFAULT 0");return;}throw new IllegalStateException("Unsupported route store version"); }
+    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) { throw new IllegalStateException("Unsupported route store version"); }
+    /** An outbox of a higher version under the same package comes from another line of the app (Yourrest's 1.0.x kept route-outbox.db at 2
+     * and continuous-route-outbox.db at 3, with other layouts): its rows were for its own server. Updating over it starts an empty outbox
+     * instead of stopping the app on every start (Android's default for a downgrade is an exception). Never runs for an app of this line. */
+    @Override public void onDowngrade(SQLiteDatabase db, int oldVersion, int newVersion) { dropAll(db); onCreate(db); }
+    static void dropAll(SQLiteDatabase db) {
+        java.util.List<String[]> items = new java.util.ArrayList<>();
+        try(Cursor c = db.rawQuery("SELECT type,name FROM sqlite_master WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite_%' AND name<>'android_metadata'", null)) { while(c.moveToNext()) items.add(new String[]{c.getString(0), c.getString(1)}); }
+        for(String[] item : items) db.execSQL("DROP " + ("table".equals(item[0]) ? "TABLE" : "view".equals(item[0]) ? "VIEW" : "TRIGGER") + " IF EXISTS \"" + item[1].replace("\"", "\"\"") + "\"");
+    }
     synchronized String get(String key) {
         try(Cursor c = getReadableDatabase().rawQuery("SELECT value FROM meta WHERE key=?", new String[]{key})) { return c.moveToFirst() ? c.getString(0) : ""; }
     }
     synchronized void put(String key, String value) {
         ContentValues v = new ContentValues(); v.put("key", key); v.put("value", value == null ? "" : value);
-        if(getWritableDatabase().insertWithOnConflict("meta", null, v, SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IllegalStateException("تعذر حفظ بيانات حساب خط السير؛ النقاط السابقة محفوظة");
+        getWritableDatabase().insertWithOnConflict("meta", null, v, SQLiteDatabase.CONFLICT_REPLACE);
     }
     synchronized String deviceId() { String id = get("deviceId"); if(!RouteRules.uuid(id)) { id=UUID.randomUUID().toString(); put("deviceId",id); } return id; }
     synchronized JSONObject day() { try { return new JSONObject(get("day")); } catch(JSONException e) { return null; } }
     synchronized void day(JSONObject day) { put("day", day == null ? "" : day.toString()); }
     synchronized int count() { try(Cursor c=getReadableDatabase().rawQuery("SELECT count(*) FROM points",null)){c.moveToFirst();return c.getInt(0);} }
-    synchronized int gapCount() { try(Cursor c=getReadableDatabase().rawQuery("SELECT count(*) FROM gaps",null)){c.moveToFirst();return c.getInt(0);} }
     synchronized long lastCaptured() { try { return Long.parseLong(get("lastCaptured")); } catch(NumberFormatException e) { return 0; } }
     synchronized void addPoint(JSONObject point, long captured) {
-        boolean full=false;
+        if(!ContinuousPolicy.inWindow(captured))return;
+        SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
         try {
-        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
-        try {
-            String id=point.optString("id");
-            boolean duplicate;try(Cursor c=db.rawQuery("SELECT 1 FROM points WHERE id=?",new String[]{id})){duplicate=c.moveToFirst();}
-            if(!duplicate&&count()>=MAX_POINTS){gapBound("buffer_full",RouteRules.iso(captured),point.isNull("stopId")?null:point.optString("stopId"),point.has("stopId"));full=true;}
-            else if(!duplicate){
-                ContentValues v=new ContentValues();v.put("id",id);v.put("captured",captured);v.put("body",point.toString());v.put("binding_known",point.has("stopId")?1:0);
-                db.insertOrThrow("points",null,v);put("lastCaptured",Long.toString(Math.max(captured,lastCaptured())));
-            }
+            ContentValues v=new ContentValues();v.put("id",point.optString("id"));v.put("captured",captured);v.put("body",point.toString());
+            db.insertOrThrow("points",null,v); put("lastCaptured",Long.toString(captured));
+            int old=db.delete("points","captured<?",new String[]{Long.toString(System.currentTimeMillis()-RouteRules.MAX_AGE_MS)});
+            int extra=count()-MAX_POINTS;
+            if(extra>0)db.execSQL("DELETE FROM points WHERE id IN (SELECT id FROM points ORDER BY captured,id LIMIT ?)",new Object[]{extra});
+            if(old>0||extra>0)gap("buffer_expired",RouteRules.iso(System.currentTimeMillis()));
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
-        } catch(RuntimeException storageFailure){
-            throw new IllegalStateException("تعذر حفظ الموقع الجديد على الجهاز؛ الموقع الجديد لم يُحفظ، والنقاط السابقة محفوظة. راجع مساحة تخزين الجهاز",storageFailure);
-        }
-        if(full)throw new IllegalStateException("امتلأت مساحة نقاط خط السير؛ النقاط السابقة محفوظة. اتصل بالإنترنت لرفعها واستئناف حفظ المواقع الجديدة");
     }
     synchronized JSONArray batch(long cutoff) throws JSONException {
         JSONArray a=new JSONArray();try(Cursor c=getReadableDatabase().rawQuery("SELECT body FROM points WHERE captured<=? ORDER BY captured,id LIMIT 50",new String[]{Long.toString(cutoff)})){while(c.moveToNext())a.put(new JSONObject(c.getString(0)));}return a;
     }
-    /** Compatibility hook: an unacknowledged sample never expires because of its age. */
-    synchronized int pruneExpired(){return 0;}
+    synchronized int pruneOutsideWindow(){
+        SQLiteDatabase db=getWritableDatabase();java.util.ArrayList<String> points=new java.util.ArrayList<>(),gaps=new java.util.ArrayList<>();
+        try(Cursor c=db.rawQuery("SELECT id,captured FROM points",null)){while(c.moveToNext())if(!ContinuousPolicy.inWindow(c.getLong(1)))points.add(c.getString(0));}
+        try(Cursor c=db.rawQuery("SELECT id,at FROM gaps",null)){while(c.moveToNext())if(!ContinuousPolicy.inWindow(RouteRules.millis(c.getString(1))))gaps.add(c.getString(0));}
+        int removed=0;db.beginTransaction();try{for(String id:points)removed+=db.delete("points","id=?",new String[]{id});for(String id:gaps)removed+=db.delete("gaps","id=?",new String[]{id});db.setTransactionSuccessful();}finally{db.endTransaction();}return removed;
+    }
+    synchronized int pruneExpired(){long cutoff=System.currentTimeMillis()-RouteRules.MAX_AGE_MS;SQLiteDatabase db=getWritableDatabase();return db.delete("points","captured<?",new String[]{Long.toString(cutoff)})+db.delete("gaps","julianday(at)<julianday(?)",new String[]{RouteRules.iso(cutoff)});}
     synchronized void acknowledge(JSONArray sent, JSONArray acknowledged) {
         // Delete only IDs actually sent in this request and explicitly acknowledged.
         if(acknowledged==null)return;
@@ -66,21 +73,20 @@ final class RouteStore extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
-    synchronized boolean immutableBindings(){try(Cursor c=getReadableDatabase().rawQuery("SELECT 1 FROM points WHERE binding_known=0 UNION SELECT 1 FROM gaps WHERE binding_known=0 LIMIT 1",null)){return !c.moveToFirst();}}
     synchronized void gap(String reason,String at){
-        String bound=get("stopId");long bindAt;try{bindAt=Long.parseLong(get("bindAt"));}catch(NumberFormatException missing){bindAt=Long.MAX_VALUE;}if(!RouteRules.identifier(bound)||RouteRules.millis(at)<bindAt)bound=null;
-        gapBound(reason,at,bound,true);
-    }
-    private void gapBound(String reason,String at,String bound,boolean known){
-        try(Cursor c=getReadableDatabase().rawQuery("SELECT reason,stop_id,binding_known,at FROM gaps ORDER BY id DESC LIMIT 1",null)){if(c.moveToFirst()&&reason.equals(c.getString(0))&&known==(c.getInt(2)==1)&&lastCaptured()<=RouteRules.millis(c.getString(3))&&java.util.Objects.equals(bound,c.isNull(1)?null:c.getString(1)))return;}
-        ContentValues v=new ContentValues();v.put("reason",reason);v.put("at",at);v.put("stop_id",bound);v.put("binding_known",known?1:0);getWritableDatabase().insertOrThrow("gaps",null,v);
+        if(!ContinuousPolicy.inWindow(RouteRules.millis(at)))return;
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT reason FROM gaps ORDER BY id DESC LIMIT 1",null)){if(c.moveToFirst()&&reason.equals(c.getString(0)))return;}
+        ContentValues v=new ContentValues();v.put("reason",reason);v.put("at",at);getWritableDatabase().insert("gaps",null,v);
+        getWritableDatabase().execSQL("DELETE FROM gaps WHERE id NOT IN (SELECT id FROM gaps ORDER BY id DESC LIMIT 64)");
     }
     synchronized JSONObject firstGap() throws JSONException {
-        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,reason,at,stop_id,binding_known FROM gaps ORDER BY at,id LIMIT 1",null)) { if(!c.moveToFirst())return null;JSONObject gap=new JSONObject().put("id",c.getLong(0)).put("reason",c.getString(1)).put("at",c.getString(2));if(c.getInt(4)==1)gap.put("stopId",c.isNull(3)?JSONObject.NULL:c.getString(3));return gap; }
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT id,reason,at FROM gaps ORDER BY at,id LIMIT 1",null)) { if(!c.moveToFirst())return null;return new JSONObject().put("id",c.getLong(0)).put("reason",c.getString(1)).put("at",c.getString(2)); }
     }
     synchronized void deleteGap(long id){getWritableDatabase().delete("gaps","id=?",new String[]{Long.toString(id)});}
-    synchronized boolean resetEmptyContext(){if(count()!=0||gapCount()!=0)return false;getWritableDatabase().delete("meta","key<>?",new String[]{"deviceId"});return true;}
     synchronized void clearDay() {
-        if(!resetEmptyContext())throw new IllegalStateException("خط السير غير المرفوع محفوظ لحسابه؛ لا يمكن بدء سياق جديد قبل رفعه");
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{
+            db.delete("points",null,null);db.delete("gaps",null,null);
+            db.delete("meta","key<>?",new String[]{"deviceId"});db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
     }
 }

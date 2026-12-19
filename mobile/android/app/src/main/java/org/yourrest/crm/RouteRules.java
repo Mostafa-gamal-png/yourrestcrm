@@ -10,6 +10,7 @@ import java.util.UUID;
 /** Pure rules shared by the native boundary and its JVM checks. */
 final class RouteRules {
     static final String ORIGIN = "https://crm.yourrest.org";
+    static final long MAX_AGE_MS = 48L * 60 * 60 * 1000;
     private static final DateTimeFormatter ISO = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
     static boolean trusted(String url) {
         try {
@@ -17,6 +18,12 @@ final class RouteRules {
             return "https".equals(u.getScheme()) && "crm.yourrest.org".equals(u.getHost())
                     && u.getRawUserInfo() == null && (u.getPort() == -1 || u.getPort() == 443);
         } catch (RuntimeException e) { return false; }
+    }
+    /** Sign out and explicit browser-forget both end collection before the web auth mutation. */
+    static boolean endsSession(String method,String url) {
+        if(!"POST".equals(method)||!trusted(url))return false;
+        String path=URI.create(url).getPath();
+        return "/api/auth/logout".equals(path)||"/api/auth/forget".equals(path);
     }
     static boolean uuid(String value) {
         try { return value != null && UUID.fromString(value).toString().equalsIgnoreCase(value); }
@@ -29,7 +36,7 @@ final class RouteRules {
     /** Only the active native binding's authenticated destination can leave the WebView asynchronously. */
     static String directionsUrl(boolean tracking,String memberId,String boundMemberId,String stopId,String boundStopId,double latitude,double longitude,double boundLatitude,double boundLongitude){
         if(!tracking||!identifier(memberId)||!identifier(stopId)||!memberId.equals(boundMemberId)||!stopId.equals(boundStopId))throw new IllegalArgumentException("ابدأ التوجه إلى هذا العميل أولًا، ثم افتح الاتجاهات");
-        if(!validCoordinates(latitude,longitude)||!validCoordinates(boundLatitude,boundLongitude)||latitude!=boundLatitude||longitude!=boundLongitude)throw new IllegalArgumentException("لوكيشن الاتجاهات لا يطابق العميل الجاري التوجه إليه");
+        if(!validCoordinates(latitude,longitude)||!validCoordinates(boundLatitude,boundLongitude)||latitude!=boundLatitude||longitude!=boundLongitude)throw new IllegalArgumentException("موقع الاتجاهات لا يطابق العميل الجاري التوجه إليه");
         return "https://www.google.com/maps/dir/?api=1&destination="+Double.toString(latitude)+"%2C"+Double.toString(longitude)+"&travelmode=driving&dir_action=navigate";
     }
     static boolean validFix(double latitude, double longitude, float accuracy, long at, long now, long lastAt) {

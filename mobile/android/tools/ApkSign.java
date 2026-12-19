@@ -22,13 +22,13 @@ public final class ApkSign {
         Arrays.fill(password, '\0');
         X509Certificate certificate = (X509Certificate) store.getCertificate(args[4]);
         if (key == null || certificate == null) throw new IllegalStateException("Signing alias not found");
-        var signer = new ApkSigner.SignerConfig.Builder("YOURREST", key, List.of(certificate)).build();
+        var signer = new ApkSigner.SignerConfig.Builder("GSCO", key, List.of(certificate)).build();
         new ApkSigner.Builder(List.of(signer))
             .setInputApk(new File(args[0])).setOutputApk(new File(args[1]))
             .setMinSdkVersion(Integer.parseInt(args[5]))
             .setV1SigningEnabled(true).setV2SigningEnabled(true).setV3SigningEnabled(true)
             .setV4SigningEnabled(false).setDebuggableApkPermitted(false)
-            .setAlignmentPreserved(true).setCreatedBy("Yourrest native build")
+            .setAlignmentPreserved(true).setCreatedBy("GSCO native build")
             .build().sign();
         var result = new ApkVerifier.Builder(new File(args[1])).build().verify();
         if (!result.isVerified()) throw new IllegalStateException("APK verification failed: " + result.getAllErrors());

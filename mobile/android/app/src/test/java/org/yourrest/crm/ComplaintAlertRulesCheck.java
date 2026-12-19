@@ -1,103 +1,60 @@
 package org.yourrest.crm;
 
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** «شكوى تنتظرك» and the background alert check (the owner, 2026-11-16, item 3 of the GSCO list): the pure rules on a JVM, exactly as the
- *  app runs them (ComplaintAlertRules, AlertJobRules, with the production ContinuousPolicy and RouteRules): when the app may ask, the
- *  fifteen-minute period and the work window (06:00 to 18:00 Riyadh, not Friday) at its edges, which rows notify and which go, the order by
- *  importance, the words in Arabic and English, the deep link. Not an Android device test. */
+/** Executes the production complaint-alert rules (Android 1.4.9): poll timing, known steps and importance, new versus repeated alerts,
+ * opened alerts taken down, the Modern Standard Arabic text with the «أهمية عالية» prefix, the link a tap opens, and the background
+ * check's rules. The feed's JSON shape is exercised by tests/security-native-complaint-alerts.py (org.json is not on a plain JVM). No Android. */
 public final class ComplaintAlertRulesCheck {
     private static int checks;
-    private static void check(boolean value, String what) { checks++; if (!value) throw new AssertionError("Check " + checks + " failed: " + what); }
-    private static final ZoneId RIYADH = ZoneId.of("Asia/Riyadh");
-    private static long riyadh(int year, int month, int day, int hour, int minute) { return ZonedDateTime.of(year, month, day, hour, minute, 0, 0, RIYADH).toInstant().toEpochMilli(); }
-    private static ComplaintAlertRules.Alert alert(String id, boolean high, String step, boolean seen, String since) { return new ComplaintAlertRules.Alert(id, "مصنع " + id, "جودة المنتج أو القالب", "Product or mold quality", high, step, seen, since); }
-    private static List<String> ids(List<ComplaintAlertRules.Alert> alerts) { List<String> out = new ArrayList<>(); for (ComplaintAlertRules.Alert alert : alerts) out.add(alert.id); return out; }
-    private static boolean arabic(String text) { return text.matches("(?s).*[\\u0600-\\u06ff].*"); }
-
-    public static void main(String[] args) {
-        // ---- The work window of the background check: 06:00 to 18:00 Riyadh, never Friday (2026-11-16 is a Monday, 2026-11-20 a Friday).
-        check(!AlertJobRules.shouldPoll(riyadh(2026, 11, 16, 5, 59)), "05:59 Riyadh: outside");
-        check(AlertJobRules.shouldPoll(riyadh(2026, 11, 16, 6, 0)), "06:00 Riyadh: inside (inclusive)");
-        check(AlertJobRules.shouldPoll(riyadh(2026, 11, 16, 12, 30)), "noon: inside");
-        check(AlertJobRules.shouldPoll(riyadh(2026, 11, 16, 17, 59)), "17:59: inside");
-        check(!AlertJobRules.shouldPoll(riyadh(2026, 11, 16, 18, 0)), "18:00: outside (exclusive)");
-        check(!AlertJobRules.shouldPoll(riyadh(2026, 11, 16, 23, 0)), "night: outside");
-        check(!AlertJobRules.shouldPoll(riyadh(2026, 11, 20, 10, 0)), "Friday 10:00: outside");
-        check(!AlertJobRules.shouldPoll(riyadh(2026, 11, 20, 6, 0)), "Friday 06:00: outside");
-        check(AlertJobRules.shouldPoll(riyadh(2026, 11, 21, 6, 0)), "Saturday 06:00: inside");
-        check(AlertJobRules.shouldPoll(riyadh(2026, 11, 19, 17, 59)), "Thursday 17:59: inside");
-        // The window is Riyadh's whatever the phone's own zone: 03:00 UTC is 06:00 Riyadh.
-        check(AlertJobRules.shouldPoll(java.time.Instant.parse("2026-11-16T03:00:00Z").toEpochMilli()) && !AlertJobRules.shouldPoll(java.time.Instant.parse("2026-11-16T02:59:59Z").toEpochMilli()), "the window is Saudi time, not the phone's zone");
-        // Fifteen minutes, the shortest period Android's job scheduler allows; one job id.
-        check(AlertJobRules.PERIOD_MS == 15L * 60 * 1000, "the check runs every 15 minutes");
-        check(AlertJobRules.JOB_ID > 0 && AlertJobRules.JOB_ID != ServiceAlertPolicy.SUMMARY_ID, "its own job id");
-        check(!AlertJobRules.signedIn(null) && !AlertJobRules.signedIn("") && !AlertJobRules.signedIn("   ") && AlertJobRules.signedIn("__Host-yourrest_session=abc"), "signed in only with a session cookie");
-
-        // ---- When the app asks: opening after a minute; the background every ten minutes, inside the window only.
-        long now = riyadh(2026, 11, 16, 10, 0);
-        check(ComplaintAlertRules.shouldPoll(now, 0, true, false) && ComplaintAlertRules.shouldPoll(now, 0, false, true), "first ask at once (background in the window, or opening)");
-        check(!ComplaintAlertRules.shouldPoll(now, 0, false, false), "the background never asks outside the window");
-        check(!ComplaintAlertRules.shouldPoll(now, now - 599_999, true, false) && ComplaintAlertRules.shouldPoll(now, now - 600_000, true, false), "ten minutes between background asks (edge)");
-        check(!ComplaintAlertRules.shouldPoll(now, now - 59_999, false, true) && ComplaintAlertRules.shouldPoll(now, now - 60_000, false, true), "opening asks again after a minute (edge), even outside the window");
-        check(ComplaintAlertRules.shouldPoll(now, now + 3_600_000, true, false), "a clock that went backwards asks again");
-        check(ComplaintAlertRules.INTERVAL_MS < AlertJobRules.PERIOD_MS, "a 15-minute check always finds the 10-minute cadence due");
-
-        // ---- Which rows notify, which go; high importance first.
-        List<ComplaintAlertRules.Alert> feed = Arrays.asList(alert("c-normal", false, "review", false, "2026-11-16T05:00:00.000Z"), alert("c-high", true, "assign", false, "2026-11-16T06:00:00.000Z"), alert("c-opened", false, "contact", true, "2026-11-16T04:00:00.000Z"), alert("c-high2", true, "close", false, "2026-11-16T03:00:00.000Z"));
-        ComplaintAlertRules.Decision first = ComplaintAlertRules.decide(new LinkedHashMap<>(), feed);
-        check(ids(first.notify).equals(Arrays.asList("c-high", "c-high2", "c-normal")), "high importance first, the feed's order kept within each; an opened complaint is not announced: " + ids(first.notify));
-        check(first.cancel.isEmpty(), "nothing to take away the first time");
-        check(new ArrayList<>(first.remembered.keySet()).equals(Arrays.asList("c-high", "c-high2", "c-normal", "c-opened")), "every row remembered, opened or not, in the order shown");
-        ComplaintAlertRules.Decision again = ComplaintAlertRules.decide(first.remembered, feed);
-        check(again.notify.isEmpty() && again.cancel.isEmpty(), "the same feed again: nothing new, nothing removed");
-        // The holder opens c-normal? It is a review (no opening); c-high's step starts again (reassigned): a new since notifies again.
-        List<ComplaintAlertRules.Alert> later = Arrays.asList(alert("c-normal", false, "review", false, "2026-11-16T05:00:00.000Z"), alert("c-high", true, "contact", false, "2026-11-16T08:00:00.000Z"), alert("c-opened", false, "contact", true, "2026-11-16T04:00:00.000Z"));
-        ComplaintAlertRules.Decision moved = ComplaintAlertRules.decide(again.remembered, later);
-        check(ids(moved.notify).equals(Arrays.asList("c-high")), "a new step of the same complaint notifies again");
-        check(moved.cancel.equals(Arrays.asList("c-high2")), "a complaint that no longer waits for the member is taken away");
-        // Opened by its holder after it was shown: taken away, still remembered so it never returns for the same step.
-        Map<String, String> shown = new LinkedHashMap<>(moved.remembered);
-        ComplaintAlertRules.Decision opened = ComplaintAlertRules.decide(shown, Arrays.asList(alert("c-high", true, "contact", true, "2026-11-16T08:00:00.000Z")));
-        check(ids(opened.notify).isEmpty() && opened.cancel.equals(Arrays.asList("c-high", "c-normal")) && opened.remembered.get("c-high").equals("~2026-11-16T08:00:00.000Z"), "opened: taken away once and remembered as opened; the shown one that left goes, the opened one that left is not cancelled again: " + opened.cancel);
-        check(first.remembered.get("c-opened").equals("~2026-11-16T04:00:00.000Z") && !ComplaintAlertRules.shown(first.remembered.get("c-opened")) && ComplaintAlertRules.shown(first.remembered.get("c-high")), "an opened row is remembered as opened, a shown one as shown");
-        check(ComplaintAlertRules.decide(Map.of("c-x", "~2026-11-16T04:00:00.000Z"), Arrays.asList(alert("c-x", false, "contact", false, "2026-11-16T04:00:00.000Z"))).notify.isEmpty(), "the same step opened before is never announced again");
-        check(ids(ComplaintAlertRules.decide(Map.of("c-x", "~2026-11-16T04:00:00.000Z"), Arrays.asList(alert("c-x", false, "contact", false, "2026-11-16T09:00:00.000Z"))).notify).equals(Arrays.asList("c-x")), "but a new step of it is");
-        check(ComplaintAlertRules.decide(opened.remembered, Arrays.asList(alert("c-high", true, "contact", true, "2026-11-16T08:00:00.000Z"))).cancel.isEmpty(), "an opened complaint already taken away is not cancelled twice");
-        check(ComplaintAlertRules.decide(new LinkedHashMap<>(), new ArrayList<>()).notify.isEmpty(), "an empty feed: nothing");
-        check(ComplaintAlertRules.sortKey(alert("x", true, "review", false, "s"), 3).compareTo(ComplaintAlertRules.sortKey(alert("y", false, "review", false, "s"), 0)) < 0, "inside the group a high complaint sorts before a normal one");
-        check(ComplaintAlertRules.sortKey(alert("x", false, "review", false, "s"), 2).compareTo(ComplaintAlertRules.sortKey(alert("y", false, "review", false, "s"), 10)) < 0, "and the feed's order within the same importance");
-
-        // ---- The steps the feed may name, and the words.
-        for (String step : new String[]{"review", "fix", "assign", "delegate", "contact", "resolve", "close"}) {
-            check(ComplaintAlertRules.stepKnown(step), step + " is a step");
-            check(arabic(ComplaintAlertRules.stepText(step, false)) && !arabic(ComplaintAlertRules.stepText(step, true)), step + ": Arabic and English words");
-        }
-        check(!ComplaintAlertRules.stepKnown("approve") && !ComplaintAlertRules.stepKnown("") && !ComplaintAlertRules.stepKnown(null), "nothing else is a step");
-        check(ComplaintAlertRules.severityKnown("high") && ComplaintAlertRules.severityKnown("normal") && !ComplaintAlertRules.severityKnown("urgent"), "two importances");
-        check(ComplaintAlertRules.stepText("review", false).equals("بانتظار مراجعتك") && ComplaintAlertRules.stepText("assign", false).equals("بانتظار تكليفك") && ComplaintAlertRules.stepText("delegate", false).equals("بانتظار تفويضك")
-                && ComplaintAlertRules.stepText("contact", false).equals("بانتظار تواصلك مع العميل") && ComplaintAlertRules.stepText("resolve", false).equals("بانتظار تسجيل الحل") && ComplaintAlertRules.stepText("close", false).equals("بانتظار تأكيد الإغلاق")
-                && ComplaintAlertRules.stepText("fix", false).equals("مطلوب تعديلك"), "the steps as the complaints page names them");
-        check(ComplaintAlertRules.message(alert("c1", true, "review", false, "s"), false).equals("أهمية عالية · مصنع c1 · جودة المنتج أو القالب — بانتظار مراجعتك"), "a high complaint: «أهمية عالية ·» first");
-        check(ComplaintAlertRules.message(alert("c1", false, "contact", false, "s"), false).equals("مصنع c1 · جودة المنتج أو القالب — بانتظار تواصلك مع العميل"), "a normal one without it");
-        check(ComplaintAlertRules.message(alert("c1", true, "review", false, "s"), true).equals("High importance · مصنع c1 · Product or mold quality — Waiting for your review"), "in English: the words English, the customer's name as written");
-        check(ComplaintAlertRules.message(new ComplaintAlertRules.Alert("c2", "  ", "", "", false, "close", false, "s"), false).equals("عميل — بانتظار تأكيد الإغلاق") && ComplaintAlertRules.message(new ComplaintAlertRules.Alert("c2", "", "", "", false, "close", false, "s"), true).equals("Customer — Waiting for you to confirm the closure"), "no name, no category: a plain word");
-        String longName = "م".repeat(400);
-        check(ComplaintAlertRules.message(new ComplaintAlertRules.Alert("c3", longName, "x", "x", false, "fix", false, "s"), false).length() < 260 && ComplaintAlertRules.message(new ComplaintAlertRules.Alert("c3", longName, "x", "x", false, "fix", false, "s"), false).contains("…"), "a long name is cut");
-        check(ComplaintAlertRules.title(false).equals("شكوى تنتظرك") && ComplaintAlertRules.title(true).equals("A complaint is waiting for you"), "the title");
-        check(ComplaintAlertRules.publicTitle(false).equals("يورست: شكوى تنتظرك") && !ComplaintAlertRules.publicTitle(false).contains("مصنع") && ComplaintAlertRules.publicTitle(true).startsWith("Yourrest"), "the lock screen names neither customer nor category");
-        check(ComplaintAlertRules.channelName(false).equals("شكاوى العملاء") && ComplaintAlertRules.channelName(true).equals("Customer complaints") && arabic(ComplaintAlertRules.channelDescription(false)) && !arabic(ComplaintAlertRules.channelDescription(true)), "the channel in both languages");
-        check(ComplaintAlertRules.summaryText(3, false).equals("عدد الشكاوى التي تنتظرك: 3") && ComplaintAlertRules.summaryText(3, true).equals("Complaints waiting for you: 3") && !arabic(ComplaintAlertRules.summaryTitle(true)), "the summary of several");
-        // ---- The deep link and the tags.
-        check("#complaint=cmp-1".equals(ComplaintAlertRules.complaintFragment("cmp-1")) && ComplaintAlertRules.complaintFragment("a&b") == null && ComplaintAlertRules.complaintFragment("../x") == null && ComplaintAlertRules.complaintFragment(null) == null && ComplaintAlertRules.complaintFragment("") == null, "a tap opens #complaint=<id>, a plain identifier only");
-        check(ComplaintAlertRules.tag("cmp-1").equals("yourrest-complaint:cmp-1") && ComplaintAlertRules.NOTIFICATION_ID != ComplaintAlertRules.SUMMARY_ID && ComplaintAlertRules.NOTIFICATION_ID != ServiceAlertPolicy.SUMMARY_ID, "one tag per complaint, its own ids");
-        check(ComplaintAlertRules.PATH.equals("/api/complaints/alerts") && ComplaintAlertRules.MAX_ALERTS == 20, "the feed and its limit");
-        java.lang.System.out.println("Complaint alert rules: " + checks + " checks passed (no Android notification or scheduler hardware verification)");
+    private static void check(boolean result,String label){checks++;if(!result)throw new AssertionError("Complaint alert check "+checks+": "+label);}
+    private static Map<String,String> remembered(String... pairs){Map<String,String> m=new LinkedHashMap<>();for(int i=0;i<pairs.length;i+=2)m.put(pairs[i],pairs[i+1]);return m;}
+    private static List<String> ids(List<ComplaintAlertRules.Alert> alerts){String[] out=new String[alerts.size()];for(int i=0;i<out.length;i++)out[i]=alerts.get(i).id;return Arrays.asList(out);}
+    public static void main(String[] args){
+        final String T1="2026-11-15T06:00:00.000Z",T2="2026-11-15T07:30:00.000Z";
+        long now=1_800_000_000_000L;
+        check(ComplaintAlertRules.due(now,0),"first poll at once");check(!ComplaintAlertRules.due(now,now-1000),"recent poll not due");
+        check(!ComplaintAlertRules.due(now,now-ComplaintAlertRules.POLL_MS+1),"just under ten minutes not due");check(ComplaintAlertRules.due(now,now-ComplaintAlertRules.POLL_MS),"ten minutes due");
+        check(ComplaintAlertRules.due(now,now+60_000),"clock moved backwards polls again");check(ComplaintAlertRules.POLL_MS==600_000L,"ten-minute interval");
+        for(String step:new String[]{"review","fix","assign","delegate","contact","resolve","close"})check(ComplaintAlertRules.awaitingKnown(step),"known step "+step);
+        for(String step:new String[]{null,"","approve","first_contact","REVIEW","closed"})check(!ComplaintAlertRules.awaitingKnown(step),"unknown step "+step);
+        check(ComplaintAlertRules.severityKnown("high")&&ComplaintAlertRules.severityKnown("normal")&&!ComplaintAlertRules.severityKnown("urgent")&&!ComplaintAlertRules.severityKnown(null),"importance values");
+        // ---- decisions
+        ComplaintAlertRules.Alert c1=new ComplaintAlertRules.Alert("k1","عميل","جودة المنتج",true,"review",false,T1),c2=new ComplaintAlertRules.Alert("k2","عميل ٢","أخرى",false,"contact",false,T1);
+        ComplaintAlertRules.Decision d=ComplaintAlertRules.decide(remembered(),Arrays.asList(c1,c2));
+        check(ids(d.notify).equals(Arrays.asList("k1","k2"))&&d.cancel.isEmpty(),"everything new notifies, in feed order");check(d.remembered.equals(remembered("k1",T1,"k2",T1)),"state remembers both");
+        d=ComplaintAlertRules.decide(d.remembered,Arrays.asList(c1,c2));check(d.notify.isEmpty()&&d.cancel.isEmpty(),"same feed again notifies nothing");
+        ComplaintAlertRules.Alert c2Again=new ComplaintAlertRules.Alert("k2","عميل ٢","أخرى",false,"contact",false,T2);
+        d=ComplaintAlertRules.decide(remembered("k1",T1,"k2",T1),Arrays.asList(c1,c2Again));check(ids(d.notify).equals(Arrays.asList("k2"))&&d.cancel.isEmpty(),"handed over again (new since) notifies again");
+        ComplaintAlertRules.Alert c2Seen=new ComplaintAlertRules.Alert("k2","عميل ٢","أخرى",false,"contact",true,T2);
+        d=ComplaintAlertRules.decide(remembered("k1",T1,"k2",T2),Arrays.asList(c1,c2Seen));check(d.notify.isEmpty()&&d.cancel.equals(Arrays.asList("k2")),"opened by the holder: taken down");check(d.remembered.containsKey("k2"),"an opened row stays remembered");
+        ComplaintAlertRules.Alert c2Resolve=new ComplaintAlertRules.Alert("k2","عميل ٢","أخرى",false,"resolve",true,T2);
+        d=ComplaintAlertRules.decide(d.remembered,Arrays.asList(c1,c2Resolve));check(d.notify.isEmpty(),"the next step of an opened complaint, same since, stays quiet");
+        d=ComplaintAlertRules.decide(remembered("k1",T1,"k2",T2),Arrays.asList(c2Resolve));check(d.cancel.contains("k1")&&!d.remembered.containsKey("k1"),"no longer waiting: cancelled and forgotten");
+        d=ComplaintAlertRules.decide(remembered("k9",T1),Arrays.<ComplaintAlertRules.Alert>asList());check(d.cancel.equals(Arrays.asList("k9"))&&d.remembered.isEmpty(),"empty feed clears everything");
+        // ---- text and link
+        check(ComplaintAlertRules.message(c1).equals("أهمية عالية · عميل · جودة المنتج — بانتظار مراجعتك"),"high importance prefixed");
+        check(ComplaintAlertRules.message(c2).equals("عميل ٢ · أخرى — بانتظار تواصلك مع العميل"),"normal importance without prefix");
+        check(ComplaintAlertRules.message(new ComplaintAlertRules.Alert("k3","","",false,"close",false,T1)).equals("عميل — بانتظار تأكيد الإغلاق"),"nameless, no category");
+        String[][] steps={{"review","بانتظار مراجعتك"},{"fix","مطلوب تعديلك"},{"assign","بانتظار تكليفك"},{"delegate","بانتظار تفويضك"},{"contact","بانتظار تواصلك مع العميل"},{"resolve","بانتظار تسجيل الحل"},{"close","بانتظار تأكيد الإغلاق"}};
+        for(String[] step:steps)check(ComplaintAlertRules.stepText(step[0]).equals(step[1]),"step text "+step[0]);
+        String bounded=ComplaintAlertRules.message(new ComplaintAlertRules.Alert("k4","ع","ت".repeat(120),false,"assign",false,T1));
+        check(bounded.contains("…")&&bounded.length()<ComplaintAlertRules.CATEGORY_MAX+40,"category re-bounded");
+        check(ComplaintAlertRules.TITLE.equals("شكوى تنتظرك")&&ComplaintAlertRules.HIGH.equals("أهمية عالية"),"title and prefix");
+        check((RouteRules.ORIGIN+"/?complaint=k1#complaints").equals(ComplaintAlertRules.complaintUrl("k1")),"tap opens the complaint");
+        check(ComplaintAlertRules.complaintUrl("a b")==null&&ComplaintAlertRules.complaintUrl(null)==null&&ComplaintAlertRules.complaintUrl("../x")==null,"no link for an invalid id");
+        check(ComplaintAlertRules.PATH.equals("/api/crm/complaint-alerts")&&ComplaintAlertRules.MAX_ALERTS==20,"published constants");
+        // ---- the background check
+        check(AlertJobRules.PERIOD_MS==15L*60*1000&&AlertJobRules.JOB_ID==44,"every fifteen minutes, its own job id");
+        check(Arrays.asList(AlertJobRules.STORES).equals(Arrays.asList("service-alerts-v1","review-alerts-v1","complaint-alerts-v1")),"the three alert stores");
+        check(!AlertJobRules.signedIn("","",""),"nobody signed in");check(!AlertJobRules.signedIn(null,"a b",""),"no valid member");check(AlertJobRules.signedIn("","","rep-a"),"one kind remembers the member");
+        long sunday10=java.time.ZonedDateTime.of(2026,11,15,10,0,0,0,java.time.ZoneId.of("Asia/Riyadh")).toInstant().toEpochMilli();
+        long sunday22=java.time.ZonedDateTime.of(2026,11,15,22,0,0,0,java.time.ZoneId.of("Asia/Riyadh")).toInstant().toEpochMilli();
+        long friday10=java.time.ZonedDateTime.of(2026,11,13,10,0,0,0,java.time.ZoneId.of("Asia/Riyadh")).toInstant().toEpochMilli();
+        check(AlertJobRules.shouldPoll(sunday10)&&!AlertJobRules.shouldPoll(sunday22)&&!AlertJobRules.shouldPoll(friday10),"inside the work window only, never on Friday");
+        System.out.println("Native complaint alert rules: "+checks+" checks passed (feed JSON shape in the native-source test; Android notifications and network not emulated)");
     }
 }

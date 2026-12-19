@@ -4,21 +4,25 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** Ordinary boundaries only wake an existing service; no foreground-start restriction bypass. */
+/** Consent-bound boot/update or a single scheduled boundary; Android restart restrictions apply. */
 public final class RouteResumeReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context,Intent intent){
-        if(intent==null)return;String action=intent.getAction();
-        boolean restart=Intent.ACTION_BOOT_COMPLETED.equals(action)||Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
-        boolean boundary=RouteWindowSchedule.BOUNDARY.equals(action)||Intent.ACTION_TIME_CHANGED.equals(action)||Intent.ACTION_TIMEZONE_CHANGED.equals(action);
-        if(!restart&&!boundary)return;
+        String action=intent==null?null:intent.getAction();
+        if(!ResumeRules.handled(action))return;
         ContinuousRouteTracker tracker=ContinuousRouteTracker.get(context);
-        RouteLocationService active=RouteLocationService.current;
-        if(active!=null){if(Intent.ACTION_TIME_CHANGED.equals(action)||Intent.ACTION_TIMEZONE_CHANGED.equals(action))active.clockChanged();else active.refreshWindow();return;}
-        if(!tracker.canResume()){RouteWindowSchedule.cancel(context);return;}
-        RouteWindowSchedule.schedule(context,System.currentTimeMillis());
-        // Time/boundary alarms never silently start an otherwise stopped app/service.
-        if(!restart)return;
-        try{context.startForegroundService(new Intent(context,RouteLocationService.class).setAction(RouteLocationService.CONTINUOUS));}
-        catch(RuntimeException denied){tracker.backgroundStartDenied();}
+        switch(ResumeRules.decide(action,tracker.canResume(),RouteLocationService.current!=null)){
+            case CANCEL:RouteSchedule.cancel(context);RouteUploadJob.cancel(context);return;
+            case APPLY_SCHEDULE:RouteUploadJob.schedule(context);RouteLocationService.current.applySchedule();return;
+            case BOUNDARY_WITHOUT_START:
+                // An inexact alarm is not an exemption for starting a background foreground service.
+                // Retain the next workday boundary, and keep upload-only recovery independent.
+                RouteUploadJob.schedule(context);RouteSchedule.next(context);tracker.backgroundStartDenied();return;
+            case START_SERVICE:
+                RouteUploadJob.schedule(context);RouteSchedule.next(context);
+                try{context.startForegroundService(new Intent(context,RouteLocationService.class).setAction(RouteLocationService.CONTINUOUS));}
+                catch(RuntimeException denied){tracker.backgroundStartDenied();}
+                return;
+            default:return;
+        }
     }
 }

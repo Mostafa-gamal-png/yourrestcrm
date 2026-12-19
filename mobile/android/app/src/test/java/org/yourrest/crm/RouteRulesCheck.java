@@ -6,7 +6,7 @@ public final class RouteRulesCheck {
     private static void check(boolean value){checks++;if(!value)throw new AssertionError("Check "+checks+" failed");}
     public static void main(String[] args){
         check(RouteRules.trusted("https://crm.yourrest.org/"));
-        check(RouteRules.trusted("https://crm.yourrest.org:443/api/mobile-route"));
+        check(RouteRules.trusted("https://crm.yourrest.org:443/api/crm/mobile-route"));
         check(!RouteRules.trusted("http://crm.yourrest.org/"));
         check(!RouteRules.trusted("https://crm.yourrest.org.evil.example/"));
         check(!RouteRules.trusted("https://crm.yourrest.org@evil.example/"));
@@ -21,6 +21,22 @@ public final class RouteRulesCheck {
         check(!RouteRules.identifier("../another-account"));
         check(!RouteRules.identifier("user\nadmin"));
         check(!RouteRules.identifier("a".repeat(201)));
+        check(RouteRules.identifier("emp-1055"));
+        check(RouteRules.identifier("ff7695d4-d9f6-4d40-9b17-a14dc53ca871"));
+        check(!RouteRules.identifier("email-otp:emp-1055"));
+        check(!RouteRules.trusted("https://crm.other-company.example/"));
+        // Each company's app trusts its own server only: the sister companies' systems are foreign (the first name is written in two pieces so
+        // that the build's identity step, which writes this company's server here, leaves it alone).
+        for(String sister:new String[]{"https://crm.gsco"+"invest.com/","https://crm.gscotrade.com/","https://sales.sadeemco.net/","https://crm.sadeemco.net/"})
+            check(sister.equals("https://crm.yourrest.org/")==RouteRules.trusted(sister));
+        check(RouteRules.endsSession("POST","https://crm.yourrest.org/api/auth/logout"));
+        check(RouteRules.endsSession("POST","https://crm.yourrest.org/api/auth/forget"));
+        check(RouteRules.endsSession("POST","https://crm.yourrest.org:443/api/auth/forget?source=app"));
+        check(!RouteRules.endsSession("GET","https://crm.yourrest.org/api/auth/logout"));
+        check(!RouteRules.endsSession("POST","http://crm.yourrest.org/api/auth/logout"));
+        check(!RouteRules.endsSession("POST","https://crm.yourrest.org.evil.example/api/auth/logout"));
+        check(!RouteRules.endsSession("POST","https://crm.yourrest.org/api/auth/refresh"));
+        check(!RouteRules.endsSession("POST","https://crm.yourrest.org/api/auth/logout-extra"));
         long now=RouteRules.millis("2026-09-30T12:00:00Z");
         check(RouteRules.validFix(26.43,50.03,12,now,now,now-1));
         check(!RouteRules.validFix(26.43,50.03,12,now,now,now));
