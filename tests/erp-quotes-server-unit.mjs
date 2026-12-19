@@ -129,7 +129,7 @@ eq(preview.employees.map(e=>[e.employeeId,e.employeeName,e.quotations,e.repId,e.
 ],'the employees (Arabic-Indic digits read as one code; «مبيعات مكتب» not listed): by a unique full name, a namesake and another region unmapped, the saved mapping');
 eq(preview.missingCustomers,[{customerCode:'999',customerName:'مصنع غير مسجل',quotations:1}],'the customer the CRM does not have');
 eq(preview.sharedCodes,{canMap:false,revision:0,codes:[{codeKey:'303',customerCode:'303',quotations:1,status:'ambiguous'}]},'a sales manager sees the shared code and its count, never the customers');
-eq(preview.summary,{quotations:9,lines:10,newCount:3,updateCount:0,unchangedCount:0,editedCount:0,excludedCount:1,refusedCount:5,rowProblems:0,deletedRows:0,totalsDiffer:0},'the counts');
+eq(preview.summary,{quotations:9,lines:10,newCount:3,updateCount:0,unchangedCount:0,editedCount:0,excludedCount:1,refusedCount:5,rowProblems:0,deletedRows:0,totalsDiffer:0,report:'full'},'the counts (the full report)');
 const token=preview.previewToken.split('.');
 eq([token.length,token[0],Number(token[1])-clock,token.slice(2).every(v=>/^[a-f0-9]{64}$/.test(v))],[5,'1',15*60_000,true],'a signed token: version, fifteen minutes, the fingerprint, the snapshot, the signature');
 eq([count('crm_records',"kind='quote'"),count('crm_erp_imports'),count('crm_audit')],[0,0,0],'a preview writes nothing');
