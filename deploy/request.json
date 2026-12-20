@@ -1,1 +1,1 @@
-{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-ERP-Quotes-Discount-20261220.zip","sha256":"e0c0164f950926e26f536aa6f6d44f3357eb43ba29bedd19523dacdd26dc29e6","stage":"yourrest-crm-update-erp-quotes-discount-20261220","helper":"yourrest-activate-update-erp-quotes-discount.cjs"}
+{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-ERP-Quotes-Saved-20261220.zip","sha256":"184a99ddaf234d1abada3f910a92e475b8ec4124e018f43a42f03520155fabb9","stage":"yourrest-crm-update-erp-quotes-saved-20261220","helper":"yourrest-activate-update-erp-quotes-saved.cjs"}
