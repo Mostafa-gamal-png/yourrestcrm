@@ -189,6 +189,33 @@ eq(diagnose.summarize(rows), moldSalesDays(rows), 'the diagnose: the same days a
 eq(['2026-03-05', '1999-12-31', '2026-02-30', 'x'].map(diagnose.salesDate), ['2026-03-05', '1999-12-31', '2026-02-30', 'x'].map(moldSalesDate), 'the same days taken');
 for (const line of [item(M, 1, 0.005), item(F, -0.000001, 3), item(M, 1, -5), item('x', 1, 1), item(M, 1e8, 1)]) eq(diagnose.salesLine(line), moldSalesLine(line), 'the same line: ' + JSON.stringify(line));
 
+// ---- the diagnose after the release: proof of a send is an audit line with the last send's counts, never the state row alone
+{
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), {DatabaseSync} = await import('node:sqlite');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mold-sales-diag-')), file = path.join(dir, 'db.sqlite');
+  try {
+    const sql = new DatabaseSync(file);
+    for (const name of fs.readdirSync('drizzle').filter(name => name.endsWith('.sql')).sort()) sql.exec(fs.readFileSync('drizzle/' + name, 'utf8'));
+    const run = () => { process.env.MOLD_SALES_DIAG_DATABASE = file; try { return diagnose.run(); } finally { delete process.env.MOLD_SALES_DIAG_DATABASE; } };
+    let report = run();
+    eq([report.stateSaved, report.sending.auditLines, report.sending.last, /NOT SENT YET$/.test(report.verdict)], [false, 0, null, true], 'before any check: not sent');
+    const missing = {sentRevision: 0, sentAt: '2026-12-20T08:00:00.000Z', routeMissingAt: '2026-12-20T08:01:00.000Z', lastError: null};
+    sql.prepare("INSERT INTO crm_settings(id,owner_id) VALUES('mold-sales-summary',?)").run(JSON.stringify(missing));
+    report = run();
+    eq([report.stateSaved, report.sending.routeMissing, report.sending.auditLines, /NOT SENT YET \(ROUTE NOT AVAILABLE\)$/.test(report.verdict)], [true, true, 0, true], 'the state row alone (the route missing): saved, not sent');
+    const sentState = {sentRevision: 5, sentAt: '2026-12-20T08:10:00.000Z', sentFrom: '2026-07-14', sentTo: '2026-12-19', sentDigest: 'ab'.repeat(32), routeMissingAt: null, lastError: null,
+      last: {at: '2026-12-20T08:10:00.000Z', reason: 'first', from: '2026-07-14', to: '2026-12-19', calls: 1, days: 69, received: 69, removed: 0, stored: 69}};
+    sql.prepare("UPDATE crm_settings SET owner_id=? WHERE id='mold-sales-summary'").run(JSON.stringify(sentState));
+    sql.prepare("INSERT INTO crm_audit(id,record_id,actor,action,detail,created_at) VALUES('a1','mold-sales-summary','system','mold-sales-summary:sync','{}','2026-12-20T08:10:00.000Z')").run();
+    sql.close();
+    report = run();
+    eq(report.sending, {sentAt: '2026-12-20T08:10', sentRevision: 5, routeMissing: false, refused: false, lastError: null,
+      last: {at: '2026-12-20T08:10', reason: 'first', from: '2026-07-14', to: '2026-12-19', calls: 1, days: 69, received: 69, removed: 0, stored: 69}, auditLines: 1, newestAuditAt: '2026-12-20T08:10'}, 'after a send: its day, counts and the audit line');
+    ok(report.verdict.endsWith('SENT: 1 (LAST 2026-12-20T08:10 first, 2026-07-14 TO 2026-12-19, DAYS 69, RECEIVED 69, STORED 69, REMOVED 0)'), 'the verdict says it');
+    ok(!JSON.stringify(report.sending).includes('abab'), 'the digest is not printed');
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+}
+
 // ---- the hosting tools copy mold-client.mjs with mold-rules.mjs only (scripts/mold-link, the mold diagnoses): the client must need no
 // other file of the CRM. The first gate of this change failed seven tests on it (the client imported mold-sales-summary.mjs).
 const localImports = file => [...readFileSync(new URL('../portable/' + file, import.meta.url), 'utf8').matchAll(/\bfrom\s+['"](\.[^'"]+)['"]/g)].map(match => match[1]);

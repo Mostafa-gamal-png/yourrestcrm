@@ -6,7 +6,8 @@
 // documents whose day the receiver would refuse or whose data cannot be read, the documents whose lines do not add up to their total
 // (and the largest difference in halalas), the documents and lines that hold a mold (sales and returns apart), the mold lines whose
 // numbers cannot be read or whose quantity has more than six decimals, the day-and-kind rows the summary would hold and the calls it
-// would take, the import state's revision, and whether the CRM has a state for the route yet. Counts, days and halalas of a difference
+// would take, the import state's revision, whether the CRM has a state for the route yet, and after the release what was sent (its
+// days, counts and the last error's code: sendingState). Counts, days and halalas of a difference
 // only: no invoice, customer, item, amount, name or id is printed. Nothing is written. The rule is portable/mold-sales-summary.mjs's,
 // kept here line for line (the live release does not have that file yet); tests/mold-sales-summary-unit.mjs holds the two equal.
 //   node mold-sales-summary.cjs                                     on the hosting account
@@ -68,6 +69,28 @@ function summarize(rows) {
 }
 const decimals = value => { const text = String(value); const exp = /e-(\d+)$/.exec(text); if (exp) return Number(exp[1]); const dot = text.indexOf('.'); return dot < 0 ? 0 : text.length - dot - 1; };
 
+/** After the release (2026-12-20): what the CRM's state row and audit lines say of the sends, as dates, flags and counts only (the
+ *  state holds no amount, customer or invoice; nothing of lastError but its code and HTTP status is read). A send that went through is
+ *  proved by an audit line and by sentAt with the last send's counts; the state row alone is not (it is written when the route is missing
+ *  or a call fails too). */
+function sendingState(text, db) {
+  let value = null;
+  try { value = text ? JSON.parse(text) : null; } catch { value = null; }
+  const object = value && typeof value === 'object' ? value : {};
+  const day = key => typeof object[key] === 'string' && /^\d{4}-\d{2}-\d{2}/.test(object[key]) ? object[key].slice(0, 16) : null;
+  const count = key => Number.isSafeInteger(object.last && object.last[key]) ? object.last[key] : null;
+  const last = object.last && typeof object.last === 'object' ? {at: typeof object.last.at === 'string' ? object.last.at.slice(0, 16) : null, reason: typeof object.last.reason === 'string' ? object.last.reason.slice(0, 20) : null,
+    from: typeof object.last.from === 'string' ? object.last.from.slice(0, 10) : null, to: typeof object.last.to === 'string' ? object.last.to.slice(0, 10) : null,
+    calls: count('calls'), days: count('days'), received: count('received'), removed: count('removed'), stored: count('stored')} : null;
+  const error = object.lastError && typeof object.lastError === 'object' ? {code: typeof object.lastError.code === 'string' ? object.lastError.code.slice(0, 40) : null, http: Number.isSafeInteger(object.lastError.http) ? object.lastError.http : null} : null;
+  const audits = db.prepare("SELECT COUNT(*) AS n, MAX(created_at) AS newest FROM crm_audit WHERE record_id='mold-sales-summary' AND action='mold-sales-summary:sync'").get();
+  return {sentAt: day('sentAt'), sentRevision: Number.isSafeInteger(object.sentRevision) ? object.sentRevision : null, routeMissing: !!object.routeMissingAt, refused: !!object.refusedAt, lastError: error, last,
+    auditLines: Number(audits.n), newestAuditAt: typeof audits.newest === 'string' ? audits.newest.slice(0, 16) : null};
+}
+const sendingVerdict = sending => sending.auditLines && sending.last
+  ? `SENT: ${sending.auditLines} (LAST ${sending.last.at} ${sending.last.reason}, ${sending.last.from} TO ${sending.last.to}, DAYS ${sending.last.days}, RECEIVED ${sending.last.received}, STORED ${sending.last.stored}, REMOVED ${sending.last.removed})${sending.lastError ? ' / LAST ERROR: ' + sending.lastError.code + ' ' + sending.lastError.http : ''}`
+  : `NOT SENT YET${sending.routeMissing ? ' (ROUTE NOT AVAILABLE)' : ''}${sending.lastError ? ' (LAST ERROR: ' + sending.lastError.code + ' ' + sending.lastError.http + ')' : ''}`;
+
 function run() {
   const db = new DatabaseSync(databaseFile(), {readOnly: true});
   try {
@@ -108,9 +131,10 @@ function run() {
     const would = {dayKindRows: summary.days.length, moving: summary.days.filter(day => day.kind === 'moving').length, fixed: summary.days.filter(day => day.kind === 'fixed').length,
       spanDays: span, calls: span ? Math.ceil(span / CALL_DAYS) : 0, bodyBytes: Buffer.byteLength(JSON.stringify({from: report.first, to: report.last, days: summary.days})), skipped: summary.skipped};
     const state = db.prepare("SELECT revision FROM crm_erp_import_state WHERE id='yourrest-industries'").get();
-    const sent = db.prepare("SELECT 1 AS present FROM crm_settings WHERE id='mold-sales-summary'").get();
+    const sent = db.prepare("SELECT owner_id AS state FROM crm_settings WHERE id='mold-sales-summary'").get();
+    const sending = sendingState(sent ? sent.state : null, db);
     const verdict = `ERP DOCUMENTS: ${report.documents} / FROM ${report.first || '-'} TO ${report.last || '-'} / TOTALS MATCH: ${report.totals.match}, MISMATCH: ${report.totals.mismatch} (MAX ${report.totals.maxDifferenceHalalas} HALALAS) / MOLD DOCUMENTS: ${report.molds.documents} (RETURNS ${report.molds.returns}) / DAY-KIND ROWS: ${would.dayKindRows} / CALLS: ${would.calls} / LEFT OUT: ${summary.skipped.badDate + summary.skipped.badData + summary.skipped.badLine}`;
-    return {readOnly: true, ...report, wouldSend: would, revision: state ? Number(state.revision) : null, stateSaved: !!sent, verdict};
+    return {readOnly: true, ...report, wouldSend: would, revision: state ? Number(state.revision) : null, stateSaved: !!sent, sending, verdict: verdict + ' / ' + sendingVerdict(sending)};
   } finally { db.close(); }
 }
 
@@ -118,4 +142,4 @@ if (require.main === module) {
   try { const report = run(); console.log(JSON.stringify(report, null, 2)); console.log(report.verdict); }
   catch (error) { console.log('DIAGNOSE STOP: ' + (error && error.message ? error.message : String(error))); process.exitCode = 1; }
 }
-module.exports = {run, summarize, salesLine, salesDate};
+module.exports = {run, summarize, salesLine, salesDate, sendingVerdict};
