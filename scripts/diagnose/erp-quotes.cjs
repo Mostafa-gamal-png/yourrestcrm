@@ -12,11 +12,16 @@
 // customers file, after which one quote the short report saved this morning was refused): whether each ERP quote's customer is still the
 // customer its ERP code points to now (the CRM's current codes, a stored mapping deciding a shared code, as the import matches): the same
 // customer, another one (the code moved), no customer, or a code still shared; counted for all and for those dated from 2026-12-01.
+// And (2026-12-20, before the release that moves such quotes, the owner: «انقلهم») of the quotes whose code moved: how many that release
+// would move when an import is confirmed by someone who reaches every customer and representative, and why the rest would stay: linked
+// by hand to a record that is not a customer, edited by hand (their quote fields no longer what the import wrote: the import's own
+// check, lib/erp-quotes.ts canonicalQuoteFields), or a representative who is no longer an active representative or marketing officer.
 //   node erp-quotes.cjs                                          on the hosting account
 //   ERP_QUOTES_DIAG_DATABASE=<file> node erp-quotes.cjs           on a copy (tests)
 // No YR_* variable is ever used or set: the settings check refuses any YR_* value beside settings.cjs.
 const path = require('node:path');
 const {DatabaseSync} = require('node:sqlite');
+const {createHash} = require('node:crypto');
 
 const SHORT_REPORT_FROM = '2026-12-01';
 
@@ -34,11 +39,22 @@ const dayOf = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(
 /** The import's customer code key (lib/customer-identity.ts customerCodeKey). */
 const codeKey = value => String(value ?? '').normalize('NFKC').replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) - (digit >= '۰' ? 0x6f0 : 0x660))).trim().toUpperCase();
 const sorted = map => Object.fromEntries(Object.entries(map).sort(([a], [b]) => a.localeCompare(b)));
+/** The import's hand-edit check (lib/erp-quotes.ts canonicalQuoteFields and sha256), the same text and the same hash. */
+const QUOTE_FIELDS = ['number', 'date', 'validUntil', 'status', 'items', 'discount', 'taxRate', 'terms', 'subtotal', 'tax', 'total'];
+function canonicalQuoteFields(source) {
+  const items = Array.isArray(source.items) ? source.items : [];
+  return JSON.stringify(QUOTE_FIELDS.map(field => field === 'items'
+    ? items.map(item => [String(item.description ?? ''), Number(item.quantity), Number(item.price), String(item.code ?? ''), String(item.category ?? ''), String(item.unit ?? '')])
+    : ['number', 'date', 'validUntil', 'status', 'terms'].includes(field) ? String(source[field] ?? '') : Number(source[field])));
+}
+const sha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
 
 function run() {
   const db = new DatabaseSync(databaseFile(), {readOnly: true});
   try {
-    const rows = db.prepare("SELECT data, parent_id FROM crm_records WHERE kind = 'quote'").all();
+    const rows = db.prepare("SELECT q.data, q.parent_id, q.assigned_to, p.kind AS parent_kind FROM crm_records q LEFT JOIN crm_records p ON p.id = q.parent_id WHERE q.kind = 'quote'").all();
+    const activeField = new Set(db.prepare("SELECT id FROM crm_members WHERE active = 1 AND role IN ('rep', 'marketing')").all().map(member => member.id));
+    const moveCheck = {wouldMove: 0, linkedByHand: 0, editedByHand: 0, repNotActive: 0};
     // The customers a code points to now (lib/customer-identity.ts uniqueCustomerCodes: current codes, a mapping picking one holder).
     const holders = new Map();
     for (const customer of db.prepare("SELECT id, data FROM crm_records WHERE kind = 'customer'").all()) {
@@ -67,6 +83,12 @@ function run() {
       const list = holders.get(codeKey(marker.customerCode)) || [];
       const state = !list.length ? 'none' : list.length > 1 ? 'shared' : list[0] === row.parent_id ? 'same' : 'moved';
       customerNow.all[state]++; if (date && date >= SHORT_REPORT_FROM) customerNow.fromShortReportMonth[state]++;
+      if (state === 'moved') {
+        if (row.parent_kind !== 'customer') moveCheck.linkedByHand++;
+        else if (sha256(canonicalQuoteFields(data)) !== marker.appliedHash) moveCheck.editedByHand++;
+        else if (!activeField.has(row.assigned_to)) moveCheck.repNotActive++;
+        else moveCheck.wouldMove++;
+      }
       if (date) {
         count(erp.byMonth, date.slice(0, 7));
         if (date >= SHORT_REPORT_FROM) erp.fromShortReportMonth++;
@@ -83,8 +105,8 @@ function run() {
     erp.taxRates = sorted(erp.taxRates); erp.byMonth = sorted(erp.byMonth); own.taxRates = sorted(own.taxRates);
     const rates = Object.keys(erp.taxRates);
     const verdict = !erp.count ? 'NO ERP QUOTES SAVED YET'
-      : `ERP QUOTES: ${erp.count} / RATES: ${rates.join(', ')} / DOCUMENT DISCOUNT: ${erp.documentDiscount} / FROM ${SHORT_REPORT_FROM}: ${erp.fromShortReportMonth} / SHORT REPORT: ${erp.shortReport} / CUSTOMER MOVED: ${customerNow.all.moved}, NONE: ${customerNow.all.none}, SHARED: ${customerNow.all.shared} / QUOTE IMPORTS: ${imports.count}${imports.newest[0] ? ', LAST ' + imports.newest[0].at : ''}`;
-    return {readOnly: true, quotes: rows.length, erp, own, customerNow, imports, verdict};
+      : `ERP QUOTES: ${erp.count} / RATES: ${rates.join(', ')} / DOCUMENT DISCOUNT: ${erp.documentDiscount} / FROM ${SHORT_REPORT_FROM}: ${erp.fromShortReportMonth} / SHORT REPORT: ${erp.shortReport} / CUSTOMER MOVED: ${customerNow.all.moved}, NONE: ${customerNow.all.none}, SHARED: ${customerNow.all.shared} / WOULD MOVE: ${moveCheck.wouldMove} (LINKED: ${moveCheck.linkedByHand}, EDITED: ${moveCheck.editedByHand}, REP NOT ACTIVE: ${moveCheck.repNotActive}) / QUOTE IMPORTS: ${imports.count}${imports.newest[0] ? ', LAST ' + imports.newest[0].at : ''}`;
+    return {readOnly: true, quotes: rows.length, erp, own, customerNow, moveCheck, imports, verdict};
   } finally { db.close(); }
 }
 
@@ -92,4 +114,4 @@ if (require.main === module) {
   try { const report = run(); console.log(JSON.stringify(report, null, 2)); console.log(report.verdict); }
   catch (error) { console.log('DIAGNOSE STOP: ' + (error && error.message ? error.message : String(error))); process.exitCode = 1; }
 }
-module.exports = {run, rateLabel};
+module.exports = {run, rateLabel, canonicalQuoteFields, sha256};

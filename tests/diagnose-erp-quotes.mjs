@@ -54,7 +54,7 @@ eq(report.erp.byMonth, {'2026-11': 3, '2026-12': 2}, 'per month of the quote\'s 
 eq([report.erp.fromShortReportMonth, report.erp.firstDate, report.erp.lastDate, report.erp.newestImportAt], [2, '2026-11-03', '2026-12-07', '2026-12-20T07:00:00.000Z'], 'December, the dates and the newest import');
 eq(report.erp.shortReport, 1, 'the quotes the short report wrote');
 eq(report.imports, {count: 2, newest: [{at: '2026-12-20T07:00:00.000Z', added: 1, updated: 0, unchanged: 0, edited: 0, excluded: 0, refused: 2}, {at: '2026-11-12T12:30:14.615Z', added: 200, updated: 0, unchanged: 0, edited: 0, excluded: 3, refused: 5}]}, 'the quote imports recorded (not the sales imports), newest first, counts and times only');
-eq(report.verdict, 'ERP QUOTES: 5 / RATES: 0, 15 / DOCUMENT DISCOUNT: 1 / FROM 2026-12-01: 2 / SHORT REPORT: 1 / CUSTOMER MOVED: 0, NONE: 0, SHARED: 0 / QUOTE IMPORTS: 2, LAST 2026-12-20T07:00:00.000Z', 'the verdict');
+eq(report.verdict, 'ERP QUOTES: 5 / RATES: 0, 15 / DOCUMENT DISCOUNT: 1 / FROM 2026-12-01: 2 / SHORT REPORT: 1 / CUSTOMER MOVED: 0, NONE: 0, SHARED: 0 / WOULD MOVE: 0 (LINKED: 0, EDITED: 0, REP NOT ACTIVE: 0) / QUOTE IMPORTS: 2, LAST 2026-12-20T07:00:00.000Z', 'the verdict');
 eq(report.customerNow, {all: {same: 5, moved: 0, none: 0, shared: 0}, fromShortReportMonth: {same: 2, moved: 0, none: 0, shared: 0}}, 'every ERP quote is under the customer its code points to');
 const printed = JSON.stringify(report);
 ok(!printed.includes('SECRET') && !printed.includes('777') && !printed.includes('894'), 'no number, customer, item, name, id or amount printed');
@@ -76,16 +76,51 @@ put('SECRET-D', 'customer', null, {name: 'SECRET-D', code: '103'});
 put('SECRET-E', 'customer', null, {name: 'SECRET-E', code: '104'});
 put('SECRET-F', 'customer', null, {name: 'SECRET-F', code: '104'});
 m.prepare("INSERT INTO crm_customer_code_mappings(code_key,customer_id,version,updated_by,updated_at) VALUES('104','SECRET-F',1,'SECRET','x')").run();
-const q = (id, parent, code, date) => put(id, 'quote', parent, quote({date, validUntil: date}, marker({customerCode: code})));
+// The import's own hand-edit hash (appliedHash), from the diagnose's copy of it (checked against lib/erp-quotes.ts below).
+const {canonicalQuoteFields, sha256} = require(path.join(root, 'scripts/diagnose/erp-quotes.cjs'));
+const applied = data => ({...data, _erp: {...data._erp, appliedHash: sha256(canonicalQuoteFields(data))}});
+const q = (id, parent, code, date, change = x => x) => put(id, 'quote', parent, change(applied(quote({date, validUntil: date}, marker({customerCode: code})))));
+m.prepare("INSERT INTO crm_members(id,email,name,role,branch,active,created_at) VALUES('SECRET-REP','secret-rep@example.test','SECRET','rep','main',1,'x'),('SECRET-GONE','secret-gone@example.test','SECRET','rep','main',0,'x')").run();
+put('SECRET-OPP', 'opportunity', 'SECRET-A', {title: 'SECRET'});
 q('SECRET-Q1', 'SECRET-A', '101', '2026-12-03');
 q('SECRET-Q2', 'SECRET-A', '102', '2026-12-04');
 q('SECRET-Q3', 'SECRET-A', '999', '2026-11-04');
 q('SECRET-Q4', 'SECRET-C', '103', '2026-11-05');
 q('SECRET-Q5', 'SECRET-F', ' 104 ', '2026-12-06');
+// Code 102 moved to SECRET-B: one linked by hand to an opportunity, one edited by hand, one of a representative who left.
+q('SECRET-Q6', 'SECRET-OPP', '102', '2026-11-06');
+q('SECRET-Q7', 'SECRET-A', '102', '2026-11-07', data => ({...data, status: 'accepted'}));
+q('SECRET-Q8', 'SECRET-A', '102', '2026-11-08');
+m.prepare("UPDATE crm_records SET assigned_to='SECRET-GONE' WHERE id='SECRET-Q8'").run();
 m.close();
 process.env.ERP_QUOTES_DIAG_DATABASE = moved;
 const movedReport = run();
-eq(movedReport.customerNow, {all: {same: 2, moved: 1, none: 1, shared: 1}, fromShortReportMonth: {same: 2, moved: 1, none: 0, shared: 0}}, 'the same customer (Arabic digits; a mapping deciding a shared code), the code moved, no customer, still shared');
+eq(movedReport.customerNow, {all: {same: 2, moved: 4, none: 1, shared: 1}, fromShortReportMonth: {same: 2, moved: 1, none: 0, shared: 0}}, 'the same customer (Arabic digits; a mapping deciding a shared code), the code moved, no customer, still shared');
+eq(movedReport.moveCheck, {wouldMove: 1, linkedByHand: 1, editedByHand: 1, repNotActive: 1}, 'of the moved: one the release would move, one linked by hand, one edited by hand, one of a representative who left');
+ok(movedReport.verdict.includes('WOULD MOVE: 1 (LINKED: 1, EDITED: 1, REP NOT ACTIVE: 1)'), 'the verdict says how many would move and why the rest stay');
+// The diagnose's hand-edit hash is the import's own (lib/erp-quotes.ts), compiled here: Arabic text, a missing field, a number as text.
+{
+  // Compiled inside the project (.sites-runtime, as the other compiled tests) so its packages resolve; removed on exit.
+  const runtime = path.join(root, '.sites-runtime'); fs.mkdirSync(runtime, {recursive: true});
+  const ts = (await import('typescript')).default, out = fs.mkdtempSync(path.join(runtime, 'diagnose-erp-quotes-')), seen = new Set();
+  process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}));
+  const compile = relative => {
+    if (seen.has(relative)) return; seen.add(relative);
+    const src = path.join(root, relative), dest = path.join(out, relative.replace(/\.tsx?$/, '.mjs')); fs.mkdirSync(path.dirname(dest), {recursive: true});
+    let code = ts.transpileModule(fs.readFileSync(src, 'utf8'), {compilerOptions: {module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022}}).outputText;
+    code = code.replace(/from (['"])([^'"]+)\1/g, (match, quoteMark, imp) => {
+      if (!imp.startsWith('.') && !imp.startsWith('@/')) return match;
+      let child = imp.startsWith('@/') ? imp.slice(2) : path.relative(root, path.resolve(path.dirname(src), imp));
+      if (!/\.tsx?$/.test(child)) child += fs.existsSync(path.join(root, child + '.ts')) ? '.ts' : '.tsx';
+      compile(child); return 'from ' + JSON.stringify(path.join(out, child.replace(/\.tsx?$/, '.mjs')));
+    });
+    fs.writeFileSync(dest, code);
+  };
+  compile('lib/erp-quotes.ts');
+  const Q = await import(path.join(out, 'lib/erp-quotes.mjs'));
+  const samples = [quote({}, null), quote({terms: 'شروط الدفع: نقدًا', items: [{description: 'قالب «خاص»', quantity: '2', price: 10.5, code: 'A-1', category: 'ب', unit: 'حبة'}, {quantity: 1}]}, null), {number: 'Qut-1', items: 'x'}, {}];
+  for (const [i, sample] of samples.entries()) eq(sha256(canonicalQuoteFields(sample)), await Q.sha256(Q.canonicalQuoteFields(sample)), 'the diagnose hashes a quote as the import does (' + (i + 1) + ')');
+}
 ok(!JSON.stringify(movedReport).includes('SECRET'), 'no customer, id or code printed');
 
 console.log(JSON.stringify({ok: true, checks, realHostingTested: false}));
