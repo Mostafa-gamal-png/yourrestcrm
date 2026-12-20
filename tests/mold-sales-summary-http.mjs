@@ -32,7 +32,7 @@ function report(lines) {
     'xl/workbook.xml': strToU8('<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets></workbook>'),
     'xl/_rels/workbook.xml.rels': strToU8('<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
     'xl/worksheets/sheet1.xml': strToU8(`<worksheet><sheetData>${[HEADERS, ...lines.map(cells)].map(row).join('')}</sheetData></worksheet>`),
-  })).toString('base64');
+  }, {mtime: new Date('2026-01-01T00:00:00Z')})).toString('base64');
 }
 const julyFile = [
   {reference: 'A-1', date: '2026-07-14', category: M, quantity: 2, price: 18000},

@@ -40,7 +40,7 @@ const workbook = rows => Buffer.from(zipSync({
   'xl/workbook.xml': strToU8('<workbook xmlns:r="r"><sheets><sheet name="Customer" sheetId="1" r:id="rId1"/></sheets></workbook>'),
   'xl/_rels/workbook.xml.rels': strToU8('<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
   'xl/worksheets/sheet1.xml': strToU8(`<worksheet><sheetData>${[['Customer'], header, ...rows].map((cells, index) => `<row r="${index + 1}">${cells.map(cell).join('')}</row>`).join('')}</sheetData></worksheet>`),
-}));
+}, {mtime: new Date('2026-01-01T00:00:00Z')}));
 const file = {name: 'Customer_synthetic.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: workbook([
   row('12', 'مصنع النور', '+966551234567'),        // 3: auto by phone and name; 12 is also held by «مصنع قديم» → it loses 12 (duplicates)
   row('44', 'شركة الفجر للبلوك', '', '0501234567'), // 4: auto by phone only

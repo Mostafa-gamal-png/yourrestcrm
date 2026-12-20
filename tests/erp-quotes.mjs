@@ -367,4 +367,22 @@ eq(await movePlan([...recoded,{...saved(added),parentId:null}]),[],'a saved quot
 // Its representative stays; one the importer may no longer assign is not moved.
 eq(await movePlan([...recoded,{...saved(added),assignedTo:'gone'}]),[],'a saved quote of a representative the importer may not assign: not moved');
 eq(await movePlan([...recoded,saved(added)],{eligible:new Map()}),[],'no representative the importer may assign: nothing moved');
+// The test workbooks are the same bytes whenever they are built (2026-12-20: erp-quotes-http built the short report twice, for the preview
+// and for the commit, and zipSync stamped the current time into each entry; when a two-second step fell between them the commit carried
+// another file and was refused with 409, a test failure that was not the app's). Built at two clocks an hour apart: identical.
+{
+  const RealDate = Date, at = shift => { globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [RealDate.now() + shift])); } static now() { return RealDate.now() + shift; } }; };
+  const rows = shortQuotation({code: 'Qut-9900', customerCode: '101', empCode: '7001', empName: 'مندوب', lines: [{name: 'صنف', qty: 1, price: 10}]});
+  const fullRows = quotation({code: 'Qut-9901', customerCode: '101', empCode: '7001', empName: 'مندوب', lines: [{name: 'صنف', qty: 1, price: 10}]});
+  let a, b, c, d;
+  try { at(0); a = erpShortQuotesXlsx(rows); c = erpQuotesXlsx(fullRows); at(3_600_000); b = erpShortQuotesXlsx(rows); d = erpQuotesXlsx(fullRows); }
+  finally { globalThis.Date = RealDate; }
+  eq([a.equals(b), c.equals(d)], [true, true], 'the short and the full test workbooks do not change with the clock');
+  // Every test that uploads a workbook it built gives zipSync a fixed time, so a second build for the commit is the same file.
+  const dir = path.join(path.dirname(new URL(import.meta.url).pathname));
+  const unfixed = fs.readdirSync(dir).filter(name => /-(http|browser)\.mjs$/.test(name)).filter(name => {
+    const text = fs.readFileSync(path.join(dir, name), 'utf8'); return text.split('zipSync(').length - 1 > text.split('mtime: new Date(').length - 1;
+  });
+  eq(unfixed, [], 'no uploading test zips a workbook at the current time');
+}
 console.log(`erp-quotes: ${checks} checks passed`);

@@ -40,7 +40,7 @@ export function erpQuotesXlsx(rows, {columns = ERP_QUOTE_COLUMNS} = {}) {
     'xl/workbook.xml': strToU8('<workbook xmlns:r="r"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>'),
     'xl/_rels/workbook.xml.rels': strToU8('<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
     'xl/worksheets/sheet1.xml': strToU8(`<worksheet><sheetData>${[columns, ...rows].map((cells, index) => `<row r="${index + 1}">${cells.map(cell).join('')}</row>`).join('')}</sheetData></worksheet>`),
-  }));
+  }, {mtime: new Date('2026-01-01T00:00:00Z')}));
 }
 
 // The short report («ReportsQuoteD», as the ERP wrote the owner's file of 2026-12-19): a title row, then these 20 columns, an .xlsx whose
@@ -72,5 +72,5 @@ export function erpShortQuotesXlsx(rows, {columns = ERP_SHORT_QUOTE_COLUMNS, tit
     'xl/_rels/workbook.xml.rels': bom('<?xml version="1.0" encoding="utf-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="/xl/styles.xml" Id="R2" /><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet.xml" Id="R1" /></Relationships>'),
     'xl/worksheets/sheet.xml': bom(`<?xml version="1.0" encoding="utf-8"?><x:worksheet xmlns:x="${NS}"><x:sheetViews><x:sheetView rightToLeft="1" workbookViewId="0" /></x:sheetViews><x:sheetData>${sheetRows.join('')}</x:sheetData></x:worksheet>`),
     '[Content_Types].xml': bom('<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml" /><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" /><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" /><Override PartName="/xl/worksheets/sheet.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml" /><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml" /></Types>'),
-  }));
+  }, {mtime: new Date('2026-01-01T00:00:00Z')}));
 }

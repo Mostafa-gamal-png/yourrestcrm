@@ -34,7 +34,7 @@ function sales(lines){
   'xl/workbook.xml':strToU8('<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets></workbook>'),
   'xl/_rels/workbook.xml.rels':strToU8('<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
   'xl/worksheets/sheet1.xml':strToU8(`<worksheet><sheetData>${[HEADERS,...lines.map(cells)].map(row).join('')}</sheetData></worksheet>`),
- })).toString('base64');
+ }, {mtime: new Date('2026-01-01T00:00:00Z')})).toString('base64');
 }
 const CHEADERS=['رقم الحساب','اسم الحساب','المندوب','المحصل','الرصيد السابق مدين','الرصيد السابق دائن','حركة الفترة مدين','حركة الفترة دائن','الرصيد الحالي مدين','الرصيد الحالي دائن'];
 const statement=rows=>Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from("<TABLE><TR><TD colspan='9'>كشف حساب لـ 1 _ 9</TD></TR><TR>"+CHEADERS.map(h=>'<Th>'+h+'</Th>').join('')+'</TR>'+rows.map(r=>'<TR>'+r.map(v=>'<TD>'+v+'</TD>').join('')+'</TR>').join('')+'</TABLE>','utf16le')]).toString('base64');

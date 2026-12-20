@@ -121,7 +121,7 @@ try {
     'xl/workbook.xml': strToU8('<workbook xmlns:r="r"><sheets><sheet name="Customer" sheetId="1" r:id="rId1"/></sheets></workbook>'),
     'xl/_rels/workbook.xml.rels': strToU8('<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
     'xl/worksheets/sheet1.xml': strToU8(`<worksheet><sheetData>${[['Customer'], header, ...rows].map((cells, index) => `<row r="${index + 1}">${cells.map(cell).join('')}</row>`).join('')}</sheetData></worksheet>`),
-  })).toString('base64');
+  }, {mtime: new Date('2026-01-01T00:00:00Z')})).toString('base64');
   const file = workbook([['777', '1000000000', 'مصنع جدة الكبير', 'مصنع جدة الكبير', '', '', '', '', '2026/11/02']]);
   const preview = await (await owner('/api/erp-customers', {method: 'POST', body: {action: 'preview', fileName: 'Customer.xlsx', base64: file}})).json();
   check([preview.summary?.auto, preview.summary?.changes], [1, 1], 'the import matches the customer by its name and will change its code');

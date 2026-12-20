@@ -36,7 +36,7 @@ function salesReport(lines){
   'xl/workbook.xml':strToU8('<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets></workbook>'),
   'xl/_rels/workbook.xml.rels':strToU8('<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'),
   'xl/worksheets/sheet1.xml':strToU8(`<worksheet><sheetData>${[HEADERS,...lines.map(cells)].map(row).join('')}</sheetData></worksheet>`),
- }));
+ }, {mtime: new Date('2026-01-01T00:00:00Z')}));
 }
 const salesFile={name:'Sales.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:salesReport([{reference:'A1',employee:'7001',name:'مندوب ألف'},{reference:'N1',employee:'6007',name:'نوفل بكر'},{reference:'N2',employee:'6007',name:'نوفل بكر'}])};
 const quotesFile={name:'Reports_Quotations.xls',mimeType:'application/vnd.ms-excel',buffer:erpQuotesXls([...quotation({code:'Qut-1',customerCode:'101',empCode:'6007',empName:'نوفل بكر',lines:[{name:'قالب',qty:1,price:1000}]}),...quotation({code:'Qut-2',customerCode:'101',empCode:'7001',empName:'مندوب ألف',lines:[{name:'قالب',qty:1,price:1000}]})])};
