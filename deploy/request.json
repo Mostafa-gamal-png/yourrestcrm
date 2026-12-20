@@ -1,1 +1,1 @@
-{"mode":"diagnose","script":"scripts/diagnose/erp-quotes.cjs"}
+{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-Mold-Sales-Summary-20261220.zip","sha256":"b356c6cc8b1dc2fa266b8807863fb890ed3ac3be82c9d6b91a1646d4a2737c0e","stage":"yourrest-crm-update-mold-sales-summary-20261220","helper":"yourrest-activate-update-mold-sales-summary.cjs"}
