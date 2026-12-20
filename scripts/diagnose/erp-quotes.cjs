@@ -8,7 +8,10 @@
 // import; the CRM's own quotes by tax rate beside them. Since 2026-12-20 (the owner imported the short report after the release): how
 // many quotes the short report wrote, and the quote imports recorded (crm_erp_imports): their count and the newest five with their time
 // and their counts (added, updated, unchanged, edited, excluded, refused). Counts, rates, months and times only: no quote number,
-// customer, item, amount, name, file name or id is printed. Nothing is written.
+// customer, item, amount, name, file name or id is printed. Nothing is written. Also since 2026-12-20 (the owner imported a newer ERP
+// customers file, after which one quote the short report saved this morning was refused): whether each ERP quote's customer is still the
+// customer its ERP code points to now (the CRM's current codes, a stored mapping deciding a shared code, as the import matches): the same
+// customer, another one (the code moved), no customer, or a code still shared; counted for all and for those dated from 2026-12-01.
 //   node erp-quotes.cjs                                          on the hosting account
 //   ERP_QUOTES_DIAG_DATABASE=<file> node erp-quotes.cjs           on a copy (tests)
 // No YR_* variable is ever used or set: the settings check refuses any YR_* value beside settings.cjs.
@@ -28,12 +31,24 @@ const count = (map, key) => { map[key] = (map[key] || 0) + 1; };
 /** A tax rate as a short label ("15", "0", "missing"), never anything else of the quote. */
 const rateLabel = value => { const n = Number(value); return value === undefined || value === null || value === '' || !Number.isFinite(n) ? 'missing' : String(Math.round(n * 1000) / 1000); };
 const dayOf = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : '';
+/** The import's customer code key (lib/customer-identity.ts customerCodeKey). */
+const codeKey = value => String(value ?? '').normalize('NFKC').replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) - (digit >= '۰' ? 0x6f0 : 0x660))).trim().toUpperCase();
 const sorted = map => Object.fromEntries(Object.entries(map).sort(([a], [b]) => a.localeCompare(b)));
 
 function run() {
   const db = new DatabaseSync(databaseFile(), {readOnly: true});
   try {
-    const rows = db.prepare("SELECT data FROM crm_records WHERE kind = 'quote'").all();
+    const rows = db.prepare("SELECT data, parent_id FROM crm_records WHERE kind = 'quote'").all();
+    // The customers a code points to now (lib/customer-identity.ts uniqueCustomerCodes: current codes, a mapping picking one holder).
+    const holders = new Map();
+    for (const customer of db.prepare("SELECT id, data FROM crm_records WHERE kind = 'customer'").all()) {
+      const key = codeKey(parse(customer.data).code); if (!key) continue;
+      const list = holders.get(key) || []; list.push(customer.id); holders.set(key, list);
+    }
+    for (const mapping of db.prepare('SELECT code_key, customer_id FROM crm_customer_code_mappings').all()) {
+      const list = holders.get(mapping.code_key) || []; if (list.includes(mapping.customer_id)) holders.set(mapping.code_key, [mapping.customer_id]);
+    }
+    const customerNow = {all: {same: 0, moved: 0, none: 0, shared: 0}, fromShortReportMonth: {same: 0, moved: 0, none: 0, shared: 0}};
     const erp = {count: 0, taxRates: {}, documentDiscount: 0, lineDiscount: 0, totalsDiffer: 0, validUntilAdjusted: 0, validityAfterDate: 0, withTerms: 0, byMonth: {}, fromShortReportMonth: 0, firstDate: '', lastDate: '', newestImportAt: '', shortReport: 0};
     const own = {count: 0, taxRates: {}};
     for (const row of rows) {
@@ -49,6 +64,9 @@ function run() {
       const date = dayOf(data.date), validUntil = dayOf(data.validUntil);
       if (date && validUntil && validUntil > date) erp.validityAfterDate++;
       if (String(data.terms || '').trim()) erp.withTerms++;
+      const list = holders.get(codeKey(marker.customerCode)) || [];
+      const state = !list.length ? 'none' : list.length > 1 ? 'shared' : list[0] === row.parent_id ? 'same' : 'moved';
+      customerNow.all[state]++; if (date && date >= SHORT_REPORT_FROM) customerNow.fromShortReportMonth[state]++;
       if (date) {
         count(erp.byMonth, date.slice(0, 7));
         if (date >= SHORT_REPORT_FROM) erp.fromShortReportMonth++;
@@ -65,8 +83,8 @@ function run() {
     erp.taxRates = sorted(erp.taxRates); erp.byMonth = sorted(erp.byMonth); own.taxRates = sorted(own.taxRates);
     const rates = Object.keys(erp.taxRates);
     const verdict = !erp.count ? 'NO ERP QUOTES SAVED YET'
-      : `ERP QUOTES: ${erp.count} / RATES: ${rates.join(', ')} / DOCUMENT DISCOUNT: ${erp.documentDiscount} / FROM ${SHORT_REPORT_FROM}: ${erp.fromShortReportMonth} / SHORT REPORT: ${erp.shortReport} / QUOTE IMPORTS: ${imports.count}${imports.newest[0] ? ', LAST ' + imports.newest[0].at : ''}`;
-    return {readOnly: true, quotes: rows.length, erp, own, imports, verdict};
+      : `ERP QUOTES: ${erp.count} / RATES: ${rates.join(', ')} / DOCUMENT DISCOUNT: ${erp.documentDiscount} / FROM ${SHORT_REPORT_FROM}: ${erp.fromShortReportMonth} / SHORT REPORT: ${erp.shortReport} / CUSTOMER MOVED: ${customerNow.all.moved}, NONE: ${customerNow.all.none}, SHARED: ${customerNow.all.shared} / QUOTE IMPORTS: ${imports.count}${imports.newest[0] ? ', LAST ' + imports.newest[0].at : ''}`;
+    return {readOnly: true, quotes: rows.length, erp, own, customerNow, imports, verdict};
   } finally { db.close(); }
 }
 

@@ -54,7 +54,8 @@ eq(report.erp.byMonth, {'2026-11': 3, '2026-12': 2}, 'per month of the quote\'s 
 eq([report.erp.fromShortReportMonth, report.erp.firstDate, report.erp.lastDate, report.erp.newestImportAt], [2, '2026-11-03', '2026-12-07', '2026-12-20T07:00:00.000Z'], 'December, the dates and the newest import');
 eq(report.erp.shortReport, 1, 'the quotes the short report wrote');
 eq(report.imports, {count: 2, newest: [{at: '2026-12-20T07:00:00.000Z', added: 1, updated: 0, unchanged: 0, edited: 0, excluded: 0, refused: 2}, {at: '2026-11-12T12:30:14.615Z', added: 200, updated: 0, unchanged: 0, edited: 0, excluded: 3, refused: 5}]}, 'the quote imports recorded (not the sales imports), newest first, counts and times only');
-eq(report.verdict, 'ERP QUOTES: 5 / RATES: 0, 15 / DOCUMENT DISCOUNT: 1 / FROM 2026-12-01: 2 / SHORT REPORT: 1 / QUOTE IMPORTS: 2, LAST 2026-12-20T07:00:00.000Z', 'the verdict');
+eq(report.verdict, 'ERP QUOTES: 5 / RATES: 0, 15 / DOCUMENT DISCOUNT: 1 / FROM 2026-12-01: 2 / SHORT REPORT: 1 / CUSTOMER MOVED: 0, NONE: 0, SHARED: 0 / QUOTE IMPORTS: 2, LAST 2026-12-20T07:00:00.000Z', 'the verdict');
+eq(report.customerNow, {all: {same: 5, moved: 0, none: 0, shared: 0}, fromShortReportMonth: {same: 2, moved: 0, none: 0, shared: 0}}, 'every ERP quote is under the customer its code points to');
 const printed = JSON.stringify(report);
 ok(!printed.includes('SECRET') && !printed.includes('777') && !printed.includes('894'), 'no number, customer, item, name, id or amount printed');
 eq(digest(), before, 'the database is unchanged');
@@ -64,5 +65,27 @@ for (const name of fs.readdirSync(path.join(root, 'drizzle')).filter(n => /^\d+.
 fresh.close();
 process.env.ERP_QUOTES_DIAG_DATABASE = empty;
 eq(run().verdict, 'NO ERP QUOTES SAVED YET', 'a database with no ERP quote says so');
+// The customer a code points to now: the same, moved to another customer, no customer, shared, and a shared code decided by a mapping.
+const moved = path.join(temp, 'moved.sqlite'), m = new DatabaseSync(moved, {enableForeignKeyConstraints: false});
+for (const name of fs.readdirSync(path.join(root, 'drizzle')).filter(n => /^\d+.*\.sql$/.test(n)).sort()) m.exec(fs.readFileSync(path.join(root, 'drizzle', name), 'utf8').replaceAll('--> statement-breakpoint', ''));
+const put = (id, kind, parent, data) => m.prepare('INSERT INTO crm_records(id,kind,parent_id,assigned_to,branch,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run(id, kind, parent, 'SECRET-REP', 'main', JSON.stringify(data), created, created);
+put('SECRET-A', 'customer', null, {name: 'SECRET-A', code: '١٠١'});
+put('SECRET-B', 'customer', null, {name: 'SECRET-B', code: '102'});
+put('SECRET-C', 'customer', null, {name: 'SECRET-C', code: '103'});
+put('SECRET-D', 'customer', null, {name: 'SECRET-D', code: '103'});
+put('SECRET-E', 'customer', null, {name: 'SECRET-E', code: '104'});
+put('SECRET-F', 'customer', null, {name: 'SECRET-F', code: '104'});
+m.prepare("INSERT INTO crm_customer_code_mappings(code_key,customer_id,version,updated_by,updated_at) VALUES('104','SECRET-F',1,'SECRET','x')").run();
+const q = (id, parent, code, date) => put(id, 'quote', parent, quote({date, validUntil: date}, marker({customerCode: code})));
+q('SECRET-Q1', 'SECRET-A', '101', '2026-12-03');
+q('SECRET-Q2', 'SECRET-A', '102', '2026-12-04');
+q('SECRET-Q3', 'SECRET-A', '999', '2026-11-04');
+q('SECRET-Q4', 'SECRET-C', '103', '2026-11-05');
+q('SECRET-Q5', 'SECRET-F', ' 104 ', '2026-12-06');
+m.close();
+process.env.ERP_QUOTES_DIAG_DATABASE = moved;
+const movedReport = run();
+eq(movedReport.customerNow, {all: {same: 2, moved: 1, none: 1, shared: 1}, fromShortReportMonth: {same: 2, moved: 1, none: 0, shared: 0}}, 'the same customer (Arabic digits; a mapping deciding a shared code), the code moved, no customer, still shared');
+ok(!JSON.stringify(movedReport).includes('SECRET'), 'no customer, id or code printed');
 
 console.log(JSON.stringify({ok: true, checks, realHostingTested: false}));
