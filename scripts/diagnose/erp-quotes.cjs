@@ -20,6 +20,11 @@
 // the full report saved that are still under their customer, how many have a representative other than the one their ERP employee is
 // mapped to now (or no saved mapping), a «performed by» other than their representative, a branch other than their customer's, a
 // document discount, a price with more than two decimals, or a line with no item code, category or unit; counts only.
+// And (2026-12-20, after the release that keeps a quote's saved money, the owner's preview of the year's short report still updates 59
+// quotes, 58 of them for their lines while the totals stay): the shape of the saved quotes' lines, for those the full report saved and
+// those the short report saved apart: how many quotes and lines, how many have several lines, of those how many are in the order of
+// their item codes (or the reverse), how many repeat a code, have a line priced 0 or a quantity with a fraction, have a code with a dash,
+// and the item codes by shape (digits, digits-dash-digits, other); compared with the same counts of the short report itself. Counts only.
 //   node erp-quotes.cjs                                          on the hosting account
 //   ERP_QUOTES_DIAG_DATABASE=<file> node erp-quotes.cjs           on a copy (tests)
 // No YR_* variable is ever used or set: the settings check refuses any YR_* value beside settings.cjs.
@@ -74,11 +79,24 @@ function run() {
     const customerNow = {all: {same: 0, moved: 0, none: 0, shared: 0}, fromShortReportMonth: {same: 0, moved: 0, none: 0, shared: 0}};
     const erp = {count: 0, taxRates: {}, documentDiscount: 0, lineDiscount: 0, totalsDiffer: 0, validUntilAdjusted: 0, validityAfterDate: 0, withTerms: 0, byMonth: {}, fromShortReportMonth: 0, firstDate: '', lastDate: '', newestImportAt: '', shortReport: 0};
     const own = {count: 0, taxRates: {}};
+    const shape = () => ({quotes: 0, lines: 0, multi: 0, multiSorted: 0, multiSortedDesc: 0, dupCode: 0, zeroPrice: 0, fractionalQty: 0, quotesWithDashCode: 0, codeShapes: {digits: 0, digitsDash: 0, other: 0}});
+    const lineShapes = {full: shape(), short: shape()};
     for (const row of rows) {
       const data = parse(row.data), marker = data._erp && typeof data._erp === 'object' ? data._erp : null;
       if (!marker || marker.source !== 'erp') { own.count++; count(own.taxRates, rateLabel(data.taxRate)); continue; }
       erp.count++;
       if (marker.report === 'short') erp.shortReport++;
+      {
+        const lines = lineShapes[marker.report === 'short' ? 'short' : 'full'], items = Array.isArray(data.items) ? data.items : [];
+        const codes = items.map(item => String(item.code ?? '')), byCode = [...codes].sort();
+        lines.quotes++; lines.lines += codes.length;
+        if (codes.length > 1) { lines.multi++; if (codes.join('\n') === byCode.join('\n')) lines.multiSorted++; if (codes.join('\n') === [...byCode].reverse().join('\n')) lines.multiSortedDesc++; }
+        if (new Set(codes).size < codes.length) lines.dupCode++;
+        if (items.some(item => !Number(item.price))) lines.zeroPrice++;
+        if (items.some(item => !Number.isInteger(Number(item.quantity)))) lines.fractionalQty++;
+        if (codes.some(code => code.includes('-'))) lines.quotesWithDashCode++;
+        for (const code of codes) lines.codeShapes[/^\d+$/.test(code) ? 'digits' : /^\d+-\d+$/.test(code) ? 'digitsDash' : 'other']++;
+      }
       count(erp.taxRates, rateLabel(data.taxRate));
       if (Number(marker.documentDiscount) > 0) erp.documentDiscount++;
       if (Number(marker.lineDiscount) > 0) erp.lineDiscount++;
@@ -126,7 +144,7 @@ function run() {
     const rates = Object.keys(erp.taxRates);
     const verdict = !erp.count ? 'NO ERP QUOTES SAVED YET'
       : `ERP QUOTES: ${erp.count} / RATES: ${rates.join(', ')} / DOCUMENT DISCOUNT: ${erp.documentDiscount} / FROM ${SHORT_REPORT_FROM}: ${erp.fromShortReportMonth} / SHORT REPORT: ${erp.shortReport} / CUSTOMER MOVED: ${customerNow.all.moved}, NONE: ${customerNow.all.none}, SHARED: ${customerNow.all.shared} / WOULD MOVE: ${moveCheck.wouldMove} (LINKED: ${moveCheck.linkedByHand}, EDITED: ${moveCheck.editedByHand}, REP NOT ACTIVE: ${moveCheck.repNotActive}) / QUOTE IMPORTS: ${imports.count}${imports.newest[0] ? ', LAST ' + imports.newest[0].at : ''}`;
-    return {readOnly: true, quotes: rows.length, erp, own, customerNow, moveCheck, fullReport, imports, verdict};
+    return {readOnly: true, quotes: rows.length, erp, own, customerNow, moveCheck, fullReport, lineShapes, imports, verdict};
   } finally { db.close(); }
 }
 

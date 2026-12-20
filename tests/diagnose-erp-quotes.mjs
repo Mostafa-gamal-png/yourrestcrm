@@ -127,5 +127,27 @@ eq(movedReport.fullReport, {stillUnderCustomer: 2, repDiffersFromMapping: 1, noS
   for (const [i, sample] of samples.entries()) eq(sha256(canonicalQuoteFields(sample)), await Q.sha256(Q.canonicalQuoteFields(sample)), 'the diagnose hashes a quote as the import does (' + (i + 1) + ')');
 }
 ok(!JSON.stringify(movedReport).includes('SECRET'), 'no customer, id or code printed');
+// The shape of the saved quotes' lines (2026-12-20), the full report's and the short report's apart: several lines in their codes' order,
+// in the reverse order or neither; a repeated code, a line priced 0, a quantity with a fraction, a code with a dash; the codes' shapes.
+{
+  const shapes = path.join(temp, 'shapes.sqlite'), s = new DatabaseSync(shapes, {enableForeignKeyConstraints: false});
+  for (const name of fs.readdirSync(path.join(root, 'drizzle')).filter(n => /^\d+.*\.sql$/.test(n)).sort()) s.exec(fs.readFileSync(path.join(root, 'drizzle', name), 'utf8').replaceAll('--> statement-breakpoint', ''));
+  let k = 0;
+  const add = (items, extra = {}) => s.prepare('INSERT INTO crm_records(id,kind,parent_id,assigned_to,branch,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
+    .run('SECRET-S' + (++k), 'quote', 'SECRET-CUSTOMER', 'SECRET-REP', 'main', JSON.stringify(quote({items: items.map(([code, quantity, price]) => ({description: 'SECRET-ITEM', code, quantity, price}))}, extra.erp === null ? null : marker(extra))), created, created);
+  add([['11', 1, 5], ['2-1', 1.5, 0], ['11', 1, 5]]);
+  add([['A', 1, 5], ['B', 2, 5]]);
+  add([['9', 1, 5], ['10', 1, 5]]);
+  add([['5', 1, 3]], {report: 'short'});
+  add([['7', 1, 3], ['6', 1, 3]], {erp: null});
+  s.close();
+  process.env.ERP_QUOTES_DIAG_DATABASE = shapes;
+  const shaped = run();
+  eq(shaped.lineShapes, {
+    full: {quotes: 3, lines: 7, multi: 3, multiSorted: 1, multiSortedDesc: 1, dupCode: 1, zeroPrice: 1, fractionalQty: 1, quotesWithDashCode: 1, codeShapes: {digits: 4, digitsDash: 1, other: 2}},
+    short: {quotes: 1, lines: 1, multi: 0, multiSorted: 0, multiSortedDesc: 0, dupCode: 0, zeroPrice: 0, fractionalQty: 0, quotesWithDashCode: 0, codeShapes: {digits: 1, digitsDash: 0, other: 0}},
+  }, 'the lines\' shapes of the quotes the full report and the short report saved; a CRM quote of its own is not counted');
+  ok(!JSON.stringify(shaped).includes('SECRET'), 'no customer, item, id or code of a quote printed in the shapes');
+}
 
 console.log(JSON.stringify({ok: true, checks, realHostingTested: false}));
