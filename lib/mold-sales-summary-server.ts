@@ -9,9 +9,13 @@
 // ten minutes, and the whole period goes again once a day even when nothing changed. A failed call leaves the revision unsent, so the
 // next check recomputes and sends again: never an old body. What the CRM remembers is one row of crm_settings (MOLD_SALES_STATE, no
 // migration); each send that went through is one crm_audit line (the period, the number of days and the receiver's counts: no amount,
-// customer or invoice). Before the products release that has the route it answers 400 invalid_payload with fields ["route"]: no error,
+// customer or invoice). The revision also moves for what changes no mold day (a manual sale, a KPI evidence, a customer's identity:
+// migrations 0012 to 0014; 2477 on the live site with 110 saved documents), so a check that finds the revision moved and computes exactly
+// the calls the last send made (the same SHA-256) sends nothing, writes no audit line and only remembers the revision; the daily send
+// still goes. Before the products release that has the route it answers 400 invalid_payload with fields ["route"]: no error,
 // the CRM asks again an hour later and says so in the log once a day at most. Nothing here throws into a caller and nothing logs the
 // secret.
+import {createHash} from 'node:crypto';
 import {database} from './crm-server';
 import {productsLink} from './mold-requests-server';
 import {callProducts,moldConfig} from '@/portable/mold-client.mjs';
@@ -66,10 +70,16 @@ export function syncMoldSalesSummary(db:D1Database,link:Config,{force=false,now=
   if(skipped)log.warn(JSON.stringify({event:'mold-sales-summary',status:'rows_left_out',...summary.skipped}));
   if(!period){
    // No saved invoice and nothing sent before: nothing to say yet; the next import moves the revision.
-   await saveState(db,{...state,sentRevision:revision,sentAt:at,routeMissingAt:null,refusedAt:null,lastError:null});
+   await saveState(db,{...state,sentRevision:revision,sentAt:at,sentDigest:null,routeMissingAt:null,refusedAt:null,lastError:null});
    return {sent:false,reason:'empty'};
   }
   const calls=moldSalesCalls(period,summary.days),totals={received:0,removed:0,stored:0};
+  const digest=createHash('sha256').update(JSON.stringify(calls)).digest('hex');
+  if(plan.reason==='changed'&&state.sentDigest===digest){
+   // Nothing of the molds moved since the last send that went through: the receiver already holds exactly this.
+   await saveState(db,{...state,sentRevision:revision});
+   return {sent:false,reason:'same_days'};
+  }
   for(const call of calls){
    const answer=await callProducts(link,'sales-summary',call,fetch?{fetch,timeoutMs:MOLD_SALES_TIMEOUT_MS}:{timeoutMs:MOLD_SALES_TIMEOUT_MS});
    if(answer.kind!=='ok'){
@@ -81,11 +91,12 @@ export function syncMoldSalesSummary(db:D1Database,link:Config,{force=false,now=
      return {sent:false,reason:'route_not_available'};
     }
     // A refusal (400, 413) is this side's fault: asked again an hour later, not at every check. Anything else (no answer, a server error,
-    // an answer that is not the contract's) waits for the next check.
+    // an answer that is not the contract's) waits for the next check. The digest is forgotten: a call before this one may have gone
+    // through, so the receiver may hold neither the last send nor this one, and the next check must send whatever it computes.
     const fields=answer.fields.slice(0,10),refused=answer.kind==='rejected',error={at,code:answer.code,http:answer.http,fields};
     const quiet=state.warnedAt&&Date.parse(at)-Date.parse(state.warnedAt)<MOLD_SALES_WARN_MS;
     if(!quiet)log.warn(JSON.stringify({event:'mold-sales-summary',status:'failed',kind:answer.kind,code:answer.code,http:answer.http,fields}));
-    await saveState(db,{...state,routeMissingAt:null,refusedAt:refused?at:null,lastError:error,warnedAt:quiet?state.warnedAt:at});
+    await saveState(db,{...state,sentDigest:null,routeMissingAt:null,refusedAt:refused?at:null,lastError:error,warnedAt:quiet?state.warnedAt:at});
     return {sent:false,reason:'failed',error:answer.code,fields};
    }
    const read=moldSalesSummaryAnswer(answer.json)!;
@@ -94,7 +105,7 @@ export function syncMoldSalesSummary(db:D1Database,link:Config,{force=false,now=
   if(state.routeMissingAt)log.info(JSON.stringify({event:'mold-sales-summary',status:'route_available'}));
   const detail={label:'إرسال ملخص مبيعات القوالب لتطبيق الإنتاج',reason:plan.reason,revision,from:period.from,to:period.to,calls:calls.length,days:summary.days.length,...(skipped?{skipped:summary.skipped}:{}),...totals};
   await db.prepare('INSERT INTO crm_audit(id,record_id,actor,action,detail,created_at) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),MOLD_SALES_RECORD,'system',MOLD_SALES_ACTION,JSON.stringify(detail),at).run();
-  await saveState(db,{...state,sentRevision:revision,sentAt:at,sentFrom:period.from,sentTo:period.to,routeMissingAt:null,refusedAt:null,lastError:null,last:{at,reason:plan.reason,from:period.from,to:period.to,calls:calls.length,days:summary.days.length,...totals}});
+  await saveState(db,{...state,sentRevision:revision,sentAt:at,sentFrom:period.from,sentTo:period.to,sentDigest:digest,routeMissingAt:null,refusedAt:null,lastError:null,last:{at,reason:plan.reason,from:period.from,to:period.to,calls:calls.length,days:summary.days.length,...totals}});
   return {sent:true,reason:plan.reason,from:period.from,to:period.to,calls:calls.length,days:summary.days.length,...totals};
  })().catch(error=>({sent:false,reason:'failed',error:error instanceof Error?error.name:'Error'})).finally(()=>{running=null;});
  return running;

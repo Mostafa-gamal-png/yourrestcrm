@@ -126,7 +126,10 @@ eq(moldSalesPlan({...sent, routeMissingAt: minus(60_000)}, 7, at, {force: true})
 eq(readMoldSalesState('{oops'), empty, 'unreadable: the empty state (the next check sends it all)');
 eq(readMoldSalesState('[1]').sentRevision, null, 'not an object: empty');
 eq(readMoldSalesState(JSON.stringify({sentRevision: 3.5, sentAt: 'yesterday', sentFrom: '2026-13-01', sentTo: '2026-12-01', routeMissingAt: at, lastError: 'x'})), {...empty, sentTo: '2026-12-01', routeMissingAt: at}, 'each value checked on its own');
-eq(Object.keys(empty).sort(), ['last', 'lastError', 'refusedAt', 'routeLoggedAt', 'routeMissingAt', 'sentAt', 'sentFrom', 'sentRevision', 'sentTo', 'warnedAt'], 'what the state holds: no amount, no invoice');
+const digest = 'ab'.repeat(32);
+eq([empty.sentDigest, readMoldSalesState(JSON.stringify({sentDigest: digest})).sentDigest], [null, digest], 'the digest of the last send kept');
+eq(['AB'.repeat(32), 'ab'.repeat(31), 'ab'.repeat(33), 12, null].map(value => readMoldSalesState(JSON.stringify({sentDigest: value})).sentDigest), [null, null, null, null, null], 'anything but 64 small hexadecimal digits: none (the next change sends)');
+eq(Object.keys(empty).sort(), ['last', 'lastError', 'refusedAt', 'routeLoggedAt', 'routeMissingAt', 'sentAt', 'sentDigest', 'sentFrom', 'sentRevision', 'sentTo', 'warnedAt'], 'what the state holds: no amount, no invoice (a digest of the calls)');
 
 // ---- the client against the stand-in production API
 const mock = await startProductsMock();

@@ -125,14 +125,17 @@ export function moldSalesPlan(state, revision, at, {force = false} = {}) {
   return {kind: 'none', reason: 'unchanged'};
 }
 
-/** What the CRM remembers (a row of crm_settings), read safely: anything unreadable is the empty state, so the next check sends it all. */
+/** What the CRM remembers (a row of crm_settings), read safely: anything unreadable is the empty state, so the next check sends it all.
+ *  sentDigest is the SHA-256 of the calls the last send that went through made (lib/mold-sales-summary-server.ts): a revision moved by
+ *  something that changed no mold day (a manual sale, a KPI evidence, a customer's identity move it too) sends nothing. */
 export function readMoldSalesState(text) {
-  const empty = {sentRevision: null, sentAt: null, sentFrom: null, sentTo: null, routeMissingAt: null, routeLoggedAt: null, refusedAt: null, lastError: null, warnedAt: null, last: null};
+  const empty = {sentRevision: null, sentAt: null, sentFrom: null, sentTo: null, sentDigest: null, routeMissingAt: null, routeLoggedAt: null, refusedAt: null, lastError: null, warnedAt: null, last: null};
   let value;
   try { value = JSON.parse(text); } catch { return empty; }
   if (!value || typeof value !== 'object') return empty;
   const time = key => typeof value[key] === 'string' && Number.isFinite(Date.parse(value[key])) ? value[key] : null;
   return {...empty, sentRevision: Number.isSafeInteger(value.sentRevision) ? value.sentRevision : null, sentAt: time('sentAt'), sentFrom: moldSalesDate(value.sentFrom), sentTo: moldSalesDate(value.sentTo),
+    sentDigest: typeof value.sentDigest === 'string' && /^[0-9a-f]{64}$/.test(value.sentDigest) ? value.sentDigest : null,
     routeMissingAt: time('routeMissingAt'), routeLoggedAt: time('routeLoggedAt'), refusedAt: time('refusedAt'), warnedAt: time('warnedAt'),
     lastError: value.lastError && typeof value.lastError === 'object' ? value.lastError : null, last: value.last && typeof value.last === 'object' ? value.last : null};
 }

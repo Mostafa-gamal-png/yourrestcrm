@@ -8,7 +8,8 @@
 // where the last send did, so their days go empty; a lost answer, a server error and a refusal keep the revision unsent and the next
 // check sends the table as it is then (a refusal waits an hour); a history over 3000 days goes as two calls; the whole period again a day
 // later; two checks at once send once; an exception is a failure by its name; a document whose day the receiver would refuse is left
-// out and said in the log; the link not configured sends nothing; the timers (a check every ten minutes, one five seconds after a nudge,
+// out and said in the log; the revision moved by what changes no mold day sends nothing and writes nothing (an answer lost before
+// forgets that, so the next check sends); the link not configured sends nothing; the timers (a check every ten minutes, one five seconds after a nudge,
 // never two timers); the audit line holds counts and days, no amount; the secret is in no log line. Synthetic data only.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -134,6 +135,18 @@ try {
   eq((await sync(64)).reason, 'unchanged', 'nothing changed');
   eq(sends().length, count, 'nothing asked');
 
+  // ---- the revision moved by what changes no mold day (a manual sale, a KPI evidence, a customer's identity, a document of other
+  // products inside the period): nothing asked, no audit line, the revision remembered, the daily send still a day after the last one
+  const sentBefore = saved, auditBefore = audit().length;
+  sql.exec("UPDATE crm_erp_import_state SET revision=revision+1 WHERE id='yourrest-industries'");
+  saveDocument('2026-08-15', [['خلاطات البلوك', 1, 100_000]]);
+  result = await sync(65);
+  eq([result.sent, result.reason, sends().length, audit().length], [false, 'same_days', count, auditBefore], 'the same calls as the last send: nothing asked, nothing written');
+  saved = await state();
+  eq([saved.sentRevision, saved.sentAt, saved.sentDigest], [7, sentBefore.sentAt, sentBefore.sentDigest], 'the revision remembered; when and what was last sent unchanged');
+  ok(/^[0-9a-f]{64}$/.test(saved.sentDigest), 'the digest of the last send is a SHA-256');
+  eq((await sync(66)).reason, 'unchanged', 'and the next check has nothing to do');
+
   // ---- an import: sent again, recomputed from the table
   saveDocument('2026-10-01', [[F, 3, 3_000_000]]);
   result = await sync(70);
@@ -154,7 +167,7 @@ try {
   eq([result.sent, result.reason, result.error], [false, 'failed', 'network'], 'the answer lost: a failure');
   eq(held().some(day => day[0] === '2026-10-05'), true, 'though production stored it');
   saved = await state();
-  eq([saved.sentRevision, saved.lastError.code, saved.refusedAt], [7, 'network', null], 'the revision not marked sent; not a refusal');
+  eq([saved.sentRevision, saved.lastError.code, saved.refusedAt], [9, 'network', null], 'the revision not marked sent; not a refusal');
   saveDocument('2026-10-06', [[M, 1, 1_000_000]]);
   result = await sync(90);
   eq([result.sent, result.reason, result.to], [true, 'changed', '2026-10-06'], 'the next check: recomputed, with what came meanwhile');
@@ -165,6 +178,16 @@ try {
   mock.answerNext('sales-summary', 503, {error: {code: 'server_error', message: 'x'}});
   eq((await sync(100)).error, 'server_error', 'a server error: a failure');
   eq([(await sync(110)).sent, (await state()).lastError], [true, null], 'ten minutes later: sent');
+
+  // ---- an answer lost, then its document removed: the days are those of the last send again, yet they go, since the receiver may hold
+  // what the lost call carried
+  const extra = saveDocument('2026-10-07', [[F, 2, 2_000_000]]);
+  mock.state.lose.set('sales-summary', 1);
+  eq([(await sync(112)).error, (await state()).sentDigest, held().filter(day => day[0] === '2026-10-07').map(day => day[1]).sort()], ['network', null, ['fixed', 'moving']], 'lost: the digest forgotten, the receiver holds the lost day');
+  removeDocument(extra);
+  result = await sync(115);
+  eq([result.sent, result.reason], [true, 'changed'], 'the days of the last send again: sent all the same');
+  eq(held().filter(day => day[0] === '2026-10-07').map(day => day[1]), ['moving'], 'the removed document\'s fixed molds gone there');
 
   // ---- a refusal: an hour before asking again, one warning
   saveDocument('2026-10-08', [[M, 1, 1_000_000]]);
@@ -191,6 +214,7 @@ try {
 
   // ---- a document whose day the receiver would refuse: left out, said in the log
   saveDocument('1999-12-31', [[M, 1, 100]]);
+  saveDocument('2026-10-08', [[M, 1, 1_000_000]]);
   result = await sync(181 + 24 * 60 + 2);
   eq([result.sent, result.from, lastBody().days.some(day => day.date < '2000-01-01')], [true, '2026-07-14', false], 'sent without it; the period from the receiver\'s first day');
   eq(JSON.parse(lines.filter(line => line[0] === 'warn').at(-1)[1]), {event: 'mold-sales-summary', status: 'rows_left_out', badDate: 1, badData: 0, badLine: 0}, 'a warning with the counts');
