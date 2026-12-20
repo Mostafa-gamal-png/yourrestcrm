@@ -282,7 +282,14 @@ try {
     ok(english ? /\b[1-9]\d* saved quotations will move to the customer that holds their ERP code now/.test(hint) : /سيُنقل [1-9]\d* عرضًا محفوظًا إلى العميل الذي يحمل كود ERP الخاص به الآن/.test(hint), 'the hint of the quotes to move (' + label + ')');
     ok((await d.locator('.erp-import-table tbody tr', {hasText: 'Qut-2002'}).innerText()).includes(english ? 'it will move there' : 'سيُنقل العرض إليه'), 'the quote to move, with its reason (' + label + ')');
     if (english) ok(!/[؀-ۿ]/.test(hint), 'English: no Arabic in the hint');
+    // What each update changes (2026-12-20): counted above the list, and named on the row.
+    const changeCounts = await d.getByTestId('erp-quote-change-counts').innerText();
+    ok(english ? /^What changes in the quotations to update: Customer: [1-9]\d*$/.test(changeCounts.trim()) : /^ما يتغيّر في العروض التي ستُحدَّث: العميل: [1-9]\d*$/.test(changeCounts.trim()), 'the counts of what changes (' + label + ')');
+    if (english) ok(!/[؀-ۿ]/.test(changeCounts), 'English: no Arabic in the counts of what changes');
+    ok((await d.locator('.erp-import-table tbody tr', {hasText: 'Qut-2002'}).innerText()).includes(english ? 'What changes: Customer' : 'ما يتغيّر: العميل'), 'the row names what changes (' + label + ')');
     ok(await noSideways(page), 'the short report\'s preview fits a phone (' + label + ')');
+    await page.setViewportSize({width: 320, height: 720});
+    ok(await noSideways(page), 'and a 320 px phone (' + label + ')');
     await shot(page, '12-short-report-phone-' + label);
     await page.context().close();
   }

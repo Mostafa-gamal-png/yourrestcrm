@@ -308,6 +308,26 @@ export function canonicalQuoteFields(data:Record<string,unknown>|QuoteFields){
  const source=data as Record<string,unknown>,items=Array.isArray(source.items)?source.items as Record<string,unknown>[]:[];
  return JSON.stringify(QUOTE_FIELDS.map(field=>field==='items'?items.map(item=>[String(item.description??''),Number(item.quantity),Number(item.price),String(item.code??''),String(item.category??''),String(item.unit??'')]):field==='number'||field==='date'||field==='validUntil'||field==='status'||field==='terms'?String(source[field]??''):Number(source[field])));
 }
+/** What an update changes of a saved quote, part by part (the parts of canonicalQuoteFields): its lines (how many, their items or
+ *  quantities), their prices, their texts (description, category, unit), the date, the discount, the figures, the validity, the terms, the
+ *  VAT rate, the status or the number; and outside the quote's fields its representative, branch or customer. */
+export type ErpQuoteChange='lines'|'prices'|'texts'|'date'|'discount'|'totals'|'validUntil'|'terms'|'taxRate'|'status'|'number'|'representative'|'branch'|'customer';
+export const ERP_QUOTE_CHANGES:readonly ErpQuoteChange[]=['lines','prices','texts','date','discount','totals','validUntil','terms','taxRate','status','number','representative','branch','customer'];
+export function quoteChanges(before:Record<string,unknown>,after:Record<string,unknown>|QuoteFields,also:{representative:boolean;branch:boolean;customer:boolean}):ErpQuoteChange[]{
+ const was=JSON.parse(canonicalQuoteFields(before)) as unknown[],now=JSON.parse(canonicalQuoteFields(after)) as unknown[],found=new Set<ErpQuoteChange>();
+ QUOTE_FIELDS.forEach((field,index)=>{
+  if(JSON.stringify(was[index])===JSON.stringify(now[index]))return;
+  if(field==='items'){
+   const a=was[index] as unknown[][],b=now[index] as unknown[][];
+   if(a.length!==b.length||a.some((item,i)=>item[1]!==b[i][1]||item[3]!==b[i][3]))found.add('lines');
+   else{if(a.some((item,i)=>item[2]!==b[i][2]))found.add('prices');if(a.some((item,i)=>item[0]!==b[i][0]||item[4]!==b[i][4]||item[5]!==b[i][5]))found.add('texts');}
+   return;
+  }
+  found.add(field==='subtotal'||field==='tax'||field==='total'?'totals':field);
+ });
+ if(also.representative)found.add('representative');if(also.branch)found.add('branch');if(also.customer)found.add('customer');
+ return ERP_QUOTE_CHANGES.filter(change=>found.has(change));
+}
 export async function sha256(text:string){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');}
 /** The ERP's own content of a quotation (what a newer export can change), whatever the CRM maps it to. */
 export const erpQuoteSourceHash=(q:ErpQuotation)=>sha256(JSON.stringify([q.code,q.transactionId,q.no,q.date,q.validUntil,q.dueDate,q.customerCode,q.customerName,q.employeeCode,q.employeeName,q.paymentTerms,q.deliveryTerm,q.note,q.vatRate,q.netCents,q.taxCents,q.totalCents,q.documentDiscountCents,q.lines.map(l=>[l.itemCode,l.itemName,l.description,l.category,l.unit,l.quantity,l.price,l.discountCents,l.totalCents]),
@@ -321,25 +341,35 @@ export const erpQuoteSourceHash=(q:ErpQuotation)=>sha256(JSON.stringify([q.code,
  *  that discount; subtracted again, the quote came out lower than in the ERP. So the saved net decides which: the file's lines add up to
  *  the saved net (a halala a line of rounding) → they carry it, nothing is subtracted; they add up to the saved net plus the saved
  *  discount → they do not, it is subtracted as before; neither → the lines changed in the ERP and the short report cannot tell whether
- *  the new totals carry the discount: refused (ERP_QUOTE_REASONS.documentDiscountUnknown), the saved quote stays as it is. */
-export function keepSavedFields(q:ErpQuotation,saved:Record<string,unknown>,prior:Partial<ErpQuoteMarker>):{quotation:ErpQuotation;terms:string;problem:string}{
+ *  the new totals carry the discount: refused (ERP_QUOTE_REASONS.documentDiscountUnknown), the saved quote stays as it is.
+ *  Carried, the short report may also give the price after the discount (the owner's year file, the same day: Price × Qty = Total), so
+ *  its lines never say how the discount was spread: when they hold the saved items and quantities the saved money is kept (asSaved: its
+ *  prices, discount and figures, savedMoney in planErpQuotes) and only what the file changes besides (its date, its items' texts) is
+ *  written; when they do not it is refused like any changed line under it. */
+export function keepSavedFields(q:ErpQuotation,saved:Record<string,unknown>,prior:Partial<ErpQuoteMarker>):{quotation:ErpQuotation;terms:string;problem:string;asSaved:boolean}{
  const rate=Number(saved.taxRate),vatRate=saved.taxRate!==undefined&&saved.taxRate!==''&&Number.isFinite(rate)&&rate>=0&&rate<=100?rate:q.vatRate;
  const savedDiscountCents=Math.max(0,Math.round(Number(prior.documentDiscount)*100)||0),savedNetCents=Math.round(Number(prior.net)*100);
  const linesNetCents=q.lines.reduce((s,l)=>s+l.totalCents,0),slack=Math.max(1,q.lines.length);
  const near=(cents:number)=>Number.isFinite(savedNetCents)&&Math.abs(cents-savedNetCents)<=slack;
  const carried=savedDiscountCents>0&&near(linesNetCents),apart=savedDiscountCents>0&&!carried&&near(linesNetCents-savedDiscountCents);
- const documentDiscountCents=apart?savedDiscountCents:0;
  const items=Array.isArray(saved.items)?saved.items as Record<string,unknown>[]:[];
+ const sameItems=items.length===q.lines.length&&q.lines.every((line,index)=>String(items[index]?.code??'')===line.itemCode&&Number(items[index]?.quantity)===line.quantity);
+ const asSaved=carried&&sameItems,documentDiscountCents=apart||asSaved?savedDiscountCents:0;
  const lines=q.lines.map((line,index)=>{
   const savedText=String(items[index]?.description??''),head=line.itemName+' — ';
   return {...line,vatRate,description:line.description||(line.itemName&&savedText.startsWith(head)?savedText.slice(head.length):'')};
  });
  // The same net as saved keeps the ERP's own VAT amount (it may differ from the CRM's by a halala), so the same quote is not rewritten.
- const netCents=lines.reduce((s,l)=>s+l.totalCents,0)-documentDiscountCents,worked=netCents>=0?percentCents(netCents,vatRate):0;
+ const netCents=asSaved?savedNetCents:lines.reduce((s,l)=>s+l.totalCents,0)-documentDiscountCents,worked=netCents>=0?percentCents(netCents,vatRate):0;
  const savedTax=Math.round(Number(saved.tax)*100),taxCents=netCents===Math.round(Number(prior.net)*100)&&Number.isFinite(savedTax)&&Math.abs(savedTax-worked)<=1?savedTax:worked;
  const quotation:ErpQuotation={...q,lines,vatRate,documentDiscountCents,netCents,taxCents,totalCents:netCents+taxCents,validUntil:typeof saved.validUntil==='string'?saved.validUntil:'',
   transactionId:q.transactionId||String(prior.transactionId??''),no:q.no||String(prior.no??''),dueDate:q.dueDate||String(prior.dueDate??'')};
- return {quotation,terms:String(saved.terms??''),problem:savedDiscountCents>0&&!carried&&!apart?ERP_QUOTE_REASONS.documentDiscountUnknown:''};
+ return {quotation,terms:String(saved.terms??''),asSaved,problem:savedDiscountCents>0&&!asSaved&&!apart?ERP_QUOTE_REASONS.documentDiscountUnknown:''};
+}
+/** A quote kept as saved: the file's fields with the saved quote's money (its items' prices, its discount, subtotal, tax and total). The
+ *  items are the same items in the same quantities (keepSavedFields asSaved), so only their prices are taken. */
+function savedMoney(file:QuoteFields,saved:QuoteFields):QuoteFields{
+ return {...file,items:file.items.map((item,index)=>({...item,price:Number(saved.items[index]?.price)})),discount:saved.discount,subtotal:saved.subtotal,tax:saved.tax,total:saved.total};
 }
 /** The CRM record's id of a quotation: one per quotation number, whoever imports it (two imports racing write one record). */
 export const erpQuoteRecordId=async(key:string)=>'erp-quote-'+(await sha256(ERP_QUOTES_NAMESPACE+':'+key)).slice(0,32);
@@ -382,6 +412,7 @@ export type ErpQuoteMarker={source:'erp';key:string;code:string;transactionId:st
 export type ErpQuotePlanEntry={
  key:string;code:string;rows:number[];date:string;customerCode:string;customerName:string;employeeCode:string;employeeName:string;lineCount:number;totalCents:number;
  status:ErpQuoteStatus;reason:string;recordId:string;version:number;customerId:string;customerLabel:string;repId:string;repName:string;branch:string;totalsDiffer:boolean;
+ /** An update: what of the saved quote changes (quoteChanges), and its total before. */ changed?:ErpQuoteChange[];totalBeforeCents?:number;
  data?:Record<string,unknown>;before?:Record<string,unknown>;
  /** A move: the customer the saved quote is under now (customerId is the one its ERP code points to). */
  movedFrom?:string;
@@ -428,8 +459,11 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
   const keep=q.report==='short'&&savedMarker?.source==='erp'&&savedMarker.report!=='short'?keepSavedFields(q,existing!.data,savedMarker):null;
   // A quote edited by hand stays «edited» whatever the file says (as below), before the short report's own refusal.
   if(keep?.problem){if(await sha256(canonicalQuoteFields(existing!.data))!==savedMarker!.appliedHash){entry.status='edited';entry.reason=ERP_QUOTE_REASONS.edited;continue;}refuse(keep.problem);continue;}
-  const source=keep?.quotation||q;
-  const {fields,crm,differ,lineDiscountCents,validUntilAdjusted}=erpQuoteFields(source);entry.totalsDiffer=differ;
+  const source=keep?.quotation||q,worked=erpQuoteFields(source);
+  // Kept as saved (keepSavedFields asSaved): the file's own fields (its date, its items' texts) with the saved money (the prices, the
+  // discount and the figures, and the full report's sums in its marker), so only what the ERP really changed is written.
+  const {fields,crm,differ,lineDiscountCents,validUntilAdjusted}=keep?.asSaved?{fields:savedMoney(worked.fields,fieldsOf(existing!.data) as unknown as QuoteFields),crm:(savedMarker!.crmTotals as typeof worked.crm|undefined)||worked.crm,differ:savedMarker!.totalsDiffer===true,lineDiscountCents:Math.round(Number(savedMarker!.lineDiscount)*100)||0,validUntilAdjusted:worked.validUntilAdjusted||savedMarker!.validUntilAdjusted===true}:worked;
+  entry.totalsDiffer=differ;entry.totalCents=Math.round(Number(fields.total)*100);
   if(keep)fields.terms=keep.terms;
   const checked=schemas.quote.safeParse(fields);
   if(!checked.success){refuse(checked.error.issues.map(issue=>issue.message).join(' • '));continue;}
@@ -450,6 +484,7 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
   // Over a quote the full report saved, the short report's content hash is not the full one's: the quote as it stays decides.
   if(!movedFrom&&(prior.sourceHash===sourceHash||!!keep)&&prior.appliedHash===appliedHash&&existing.assignedTo===rep.id&&existing.data.performedBy===rep.id&&existing.branch===customer.branch){entry.status='unchanged';entry.reason=ERP_QUOTE_REASONS.unchanged;continue;}
   entry.status='update';entry.reason=movedFrom?ERP_QUOTE_REASONS.moved:ERP_QUOTE_REASONS.update;entry.before={...fieldsOf(existing.data),repId:existing.assignedTo,...(movedFrom?{customerId:movedFrom}:{})};
+  entry.changed=quoteChanges(existing.data,fields,{representative:existing.assignedTo!==rep.id||existing.data.performedBy!==rep.id,branch:existing.branch!==customer.branch,customer:!!movedFrom});entry.totalBeforeCents=Math.round(Number(existing.data.total)*100);
   if(movedFrom)entry.movedFrom=movedFrom;
   entry.data={...existing.data,...data,_erp:marker(prior)};
  }
@@ -474,6 +509,7 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
   out.push({key:saved.key,code:String(saved.code??row.data.number??''),rows:[],date:String(row.data.date??''),customerCode:String(saved.customerCode??''),customerName:String(saved.customerName??''),
    employeeCode:String(saved.employeeCode??''),employeeName:String(saved.employeeName??''),lineCount:items,totalCents:Math.round(Number(row.data.total)*100)||0,status:'update',reason:ERP_QUOTE_REASONS.movedSaved,
    recordId:row.id,version:row.version,customerId:customer.id,customerLabel:label,repId:row.assignedTo,repName:input.eligible.get(row.assignedTo)!.name,branch:customer.branch,totalsDiffer:false,movedFrom:row.parentId||'',
+   changed:['customer'],totalBeforeCents:Math.round(Number(row.data.total)*100)||0,
    before:{...fieldsOf(row.data),repId:row.assignedTo,customerId:row.parentId},
    data:{...row.data,_erp:{...saved,movedAt:input.now,movedBy:input.importer.id,movedByName:input.importer.name,movedFrom:row.parentId,movedImportId:input.importId}}});
  }

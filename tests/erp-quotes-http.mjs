@@ -296,12 +296,17 @@ try {
   eq(sp2.quotations.find(q => q.code === 'Qut-1002').reason, 'العرض المحفوظ عليه خصم على العرض كله وتغيّرت بنوده في هذا الملف، والتقرير المختصر لا يذكر هذا الخصم؛ يبقى العرض كما حُفظ', 'its reason');
   const kept1002 = await record('Qut-1002');
   eq([kept1002.version, kept1002.data.items[1].quantity, kept1002.data.discount, kept1002.data.total], [full1002.version, full1002.data.items[1].quantity, full1002.data.discount, full1002.data.total], 'the preview changed nothing of it');
+  // The owner's year file: the price after the whole-quotation discount (Price × Qty = Total), the same items and quantities: kept as saved.
+  const foldedRows = shortQuotation({code: 'Qut-1002', date: '2026/11/03', customerCode: '102', empCode: '7001', empName: 'أحمد المندوب', lines: [{name: 'قالب انترلوك', qty: 2, price: 8700, code: '10020001'}, {name: 'جلبة إضافية', qty: 4, price: 250.5, code: '10030002-1', unit: 'قطعة / PC'}]});
+  const spFolded = (await shortPost(foldedRows)).json();
+  eq([spFolded.quotations[0].status, spFolded.quotations[0].totalCents, spFolded.summary.updateCount, spFolded.summary.changeCounts], ['unchanged', Math.round(full1002.data.total * 100), 0, undefined], 'the price after the whole-quotation discount: unchanged, the saved total shown');
   // A full report's quote with no whole-quotation discount (Qut-1001): the same lines unchanged, a changed line updated keeping its fields.
   const q1001Rows = qty => shortQuotation({code: 'Qut-1001', date: '2026/11/03', customerCode: '101', empCode: '7001', empName: 'أحمد المندوب', lines: [{name: 'قالب بلوك 20 سم', qty, price: 18000, code: '10010001'}]});
   const full1001 = await record('Qut-1001');
   eq((await shortPost(q1001Rows(2))).json().quotations[0].status, 'unchanged', 'the same lines in the short report: unchanged');
   const sp3 = (await shortPost(q1001Rows(3))).json();
   eq([sp3.quotations[0].code, sp3.quotations[0].status], ['Qut-1001', 'update'], 'a changed line: an update');
+  eq([sp3.quotations[0].changed, sp3.quotations[0].totalBeforeCents, sp3.quotations[0].totalCents, sp3.summary.changeCounts], [['lines', 'totals'], Math.round(full1001.data.total * 100), 6210000, {lines: 1, totals: 1}], 'the preview says what changes, the total before and the total to be saved, and counts them in its summary');
   const shortUpdate = await post('owner', {action: 'commit', fileName: 'ReportsQuoteD_synthetic.xlsx', base64: erpShortQuotesXlsx(q1001Rows(3)).toString('base64'), ...choices, previewToken: sp3.previewToken, requestId: crypto.randomUUID()});
   eq([shortUpdate.status, shortUpdate.json().updatedCount], [200, 1], 'updated');
   const kept1001 = await record('Qut-1001');
