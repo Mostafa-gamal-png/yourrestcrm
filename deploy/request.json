@@ -1,1 +1,1 @@
-{"mode":"diagnose","script":"scripts/diagnose/erp-quotes.cjs"}
+{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-ERP-Quotes-Order-20261220.zip","sha256":"e7e2a9bd67705bd69a23af83714c34feef4cd7de30fd7ab1ff2ca8676a73f43c","stage":"yourrest-crm-update-erp-quotes-order-20261220","helper":"yourrest-activate-update-erp-quotes-order.cjs"}
