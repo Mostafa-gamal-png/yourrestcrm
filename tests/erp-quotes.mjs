@@ -240,17 +240,36 @@ const fSaved=[...records,asSaved(fullNew)];
 const sameLines=[{name:'قالب',qty:2,price:1000,discount:50},{name:'جلبة',qty:3,price:200.25}];
 const fullThenShort=(await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:sameLines})),fSaved))[0];
 eq([fullThenShort.status,fullThenShort.reason],['unchanged',Q.ERP_QUOTE_REASONS.unchanged],'the short report of a quote the full report saved, same lines: unchanged (its VAT, discount, validity and terms kept)');
-const fullThenShortChanged=(await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:[sameLines[0],{...sameLines[1],qty:4}]})),fSaved))[0];
+// The document's discount (2026-12-20): the owner's short report carries it in its line totals. Saved net 2450.75 = 1950 + 600.75 - 100.
+const carriedLines=[{name:'قالب',qty:2,price:1000,total:1871.6},{name:'جلبة',qty:3,price:200.25,total:579.15}];
+const carriedShort=(await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:carriedLines})),fSaved))[0];
+eq([carriedShort.status,carriedShort.reason],['unchanged',Q.ERP_QUOTE_REASONS.unchanged],'the line totals add up to the saved net (they carry the document discount): unchanged, never discounted twice');
+const carriedOff=(await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:[carriedLines[0],{...carriedLines[1],total:579.14}]})),fSaved))[0];
+const off=carriedOff.data;
+eq([carriedOff.status,off.discount,off.subtotal,off.taxRate,off.tax,off.total,off.validUntil,off._erp.documentDiscount,off._erp.net,off._erp.report],
+ ['update',150.01,2600.75,15,367.61,2818.35,'2026-11-18',0,2450.74,undefined],'a halala a line of rounding: the lines carry it, nothing subtracted (net 2450.74, not 2350.74), the saved VAT rate and validity kept');
+eq(C.quoteTotals(off.items,off.discount,off.taxRate),{subtotal:off.subtotal,tax:off.tax,total:off.total},'its figures are the CRM\'s own');
+eq((await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:[carriedLines[0],{...carriedLines[1],total:579.14}]})),[...records,asSaved({...carriedOff,data:off})]))[0].status,'unchanged','the same file again: unchanged');
+const changedLines=(await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:[sameLines[0],{...sameLines[1],qty:4}]})),fSaved))[0];
+eq([changedLines.status,changedLines.reason,changedLines.data],['refused',Q.ERP_QUOTE_REASONS.documentDiscountUnknown,undefined],'lines changed in the ERP under a document discount: the short report cannot tell whether the new totals carry it, refused and the saved quote kept');
+// Without a document discount the short report updates as before, keeping what it does not carry.
+const fullPlain=(await plan(fileOf(quotation({code:'Qut-625',customerCode:'101',payment:'دفعة 50%',delivery:'45 يوم',note:'سعر خاص',lines:[{name:'قالب',qty:2,price:1000,discount:50,description:'وصف ERP'},{name:'جلبة',qty:3,price:200.25}]})),records))[0];
+const plainSaved=[...records,asSaved(fullPlain)];
+eq((await plan(shortFile(shortQuotation({code:'Qut-625',date:'2026/11/03',lines:sameLines})),plainSaved))[0].status,'unchanged','no document discount, same lines: unchanged');
+const fullThenShortChanged=(await plan(shortFile(shortQuotation({code:'Qut-625',date:'2026/11/03',lines:[sameLines[0],{...sameLines[1],qty:4}]})),plainSaved))[0];
 const kept=fullThenShortChanged.data;
 eq([fullThenShortChanged.status,kept.taxRate,kept.discount,kept.validUntil,kept.terms,kept.items[0].description,kept.items[1].quantity,kept._erp.report,kept._erp.documentDiscount,kept._erp.transactionId,kept._erp.no],
- ['update',15,150,'2026-11-18','شروط الدفع: دفعة 50%\nمدة التوريد: 45 يوم\nملاحظات: سعر خاص','قالب — وصف ERP',4,undefined,100,fullNew.data._erp.transactionId,fullNew.data._erp.no],'a changed line: updated, the saved VAT rate, document discount, validity, terms, description and ERP number kept');
+ ['update',15,50,'2026-11-18','شروط الدفع: دفعة 50%\nمدة التوريد: 45 يوم\nملاحظات: سعر خاص','قالب — وصف ERP',4,undefined,0,fullPlain.data._erp.transactionId,fullPlain.data._erp.no],'a changed line: updated, the saved VAT rate, validity, terms, description and ERP number kept');
 eq(C.quoteTotals(kept.items,kept.discount,kept.taxRate),{subtotal:kept.subtotal,tax:kept.tax,total:kept.total},'its figures are the CRM\'s own');
-eq((await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:sameLines})),[...records,asSaved({...fullThenShortChanged,data:kept})]))[0].status,'update','and back to the first lines: updated again');
+eq((await plan(shortFile(shortQuotation({code:'Qut-625',date:'2026/11/03',lines:[sameLines[0],{...sameLines[1],qty:4}]})),[...records,asSaved({...fullThenShortChanged,data:kept})]))[0].status,'unchanged','the same file again: unchanged');
+eq((await plan(shortFile(shortQuotation({code:'Qut-625',date:'2026/11/03',lines:sameLines})),[...records,asSaved({...fullThenShortChanged,data:kept})]))[0].status,'update','and back to the first lines: updated again');
 const zeroRate=(await plan(fileOf(quotation({code:'Qut-621',customerCode:'101',vat:0,lines:[{name:'قالب',qty:1,price:1000}]})),records))[0];
 const zeroThenShort=(await plan(shortFile(shortQuotation({code:'Qut-621',date:'2026/11/03',lines:[{name:'قالب',qty:2,price:1000}]})),[...records,asSaved(zeroRate)]))[0];
 eq([zeroThenShort.status,zeroThenShort.data.taxRate,zeroThenShort.data.tax,zeroThenShort.data.total],['update',0,0,2000],'a quote the full report saved without VAT stays without VAT');
 const bigDiscount=(await plan(fileOf(quotation({code:'Qut-622',customerCode:'101',documentDiscount:500,lines:[{name:'قالب',qty:1,price:1000}]})),records))[0];
-eq((await plan(shortFile(shortQuotation({code:'Qut-622',date:'2026/11/03',lines:[{name:'قالب',qty:1,price:100}]})),[...records,asSaved(bigDiscount)]))[0].reason,'خصم العرض المحفوظ من تقرير عروض الأسعار الكامل أكبر من صافي بنوده في هذا الملف','the saved document discount larger than the new lines\' net: refused with the reason');
+eq((await plan(shortFile(shortQuotation({code:'Qut-622',date:'2026/11/03',lines:[{name:'قالب',qty:1,price:100}]})),[...records,asSaved(bigDiscount)]))[0].reason,Q.ERP_QUOTE_REASONS.documentDiscountUnknown,'a saved document discount larger than the new lines\' net: refused, never a negative quote');
+eq((await plan(shortFile(shortQuotation({code:'Qut-622',date:'2026/11/03',lines:[{name:'قالب',qty:1,price:1000,total:500}]})),[...records,asSaved(bigDiscount)]))[0].status,'unchanged','its lines carrying the discount: unchanged');
+eq((await plan(shortFile(shortQuotation({code:'Qut-622',date:'2026/11/03',lines:[{name:'قالب',qty:1,price:1000}]})),[...records,asSaved(bigDiscount)]))[0].status,'unchanged','its lines without it (the saved net plus the discount): unchanged as before');
 eq((await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:[sameLines[0]]})),[...records,{...asSaved(fullNew),version:2,data:{...fullNew.data,status:'accepted'}}]))[0].status,'edited','a quote edited by hand is left as it is, whichever report comes');
 eq((await plan(shortFile(shortQuotation({code:'Qut-623',customerCode:'999',lines:[{name:'قالب',qty:1,price:10}]}),shortQuotation({code:'Qut-624',empName:'مبيعات مكتب',lines:[{name:'قالب',qty:1,price:10}]})),records)).map(p=>p.status),['refused','excluded'],'a customer not in the CRM and «مبيعات مكتب»: as for the full report');
 // ---- Saved quotes moved by their ERP code (the owner, 2026-12-20: «انقلهم») -------------------------------------------------------

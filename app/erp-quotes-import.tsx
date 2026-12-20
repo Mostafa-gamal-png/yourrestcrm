@@ -39,6 +39,7 @@ const endpoint = '/api/erp-quotes';
 const maxBytes = 5 * 1024 * 1024;
 const SHARED_CODE_REASON = 'كود العميل مسجل لأكثر من عميل في الـCRM؛ اربطه بعميل واحد أولًا';
 const english: Record<string, string> = {
+  'العرض المحفوظ عليه خصم على العرض كله وتغيّرت بنوده في هذا الملف، والتقرير المختصر لا يذكر هذا الخصم؛ يبقى العرض كما حُفظ': 'The saved quotation has a whole-quotation discount and its lines changed in this file, which does not state that discount; the quotation stays as saved.',
   'عُدِّل في الـCRM، تُرك كما هو': 'Edited in the CRM; left as it is.',
   'مطابق للمحفوظ؛ لا تغيير': 'Same as saved; no change.',
   'تغيّر في ERP؛ سيُحدَّث العرض المحفوظ': 'Changed in ERP; the saved quotation will be updated.',

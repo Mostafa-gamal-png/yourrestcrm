@@ -315,10 +315,20 @@ export const erpQuoteSourceHash=(q:ErpQuotation)=>sha256(JSON.stringify([q.code,
  ...(q.report==='short'?['short']:[])]));
 /** A quotation of the short report over a quote saved from the full report: what the short report does not carry stays as saved (the VAT
  *  rate, the document's discount, the validity, the terms, a line's description after its item name, the ERP's transaction, number and
- *  due date); its lines, date, customer and employee are the file's, and the figures are worked from them as the CRM works them. */
+ *  due date); its lines, date, customer and employee are the file's, and the figures are worked from them as the CRM works them.
+ *  The document's discount (2026-12-20): the owner's short report from the start of the year would have updated the 56 quotes the full
+ *  report saved with a document discount, and only those (no other difference on the live site), because its line totals already carry
+ *  that discount; subtracted again, the quote came out lower than in the ERP. So the saved net decides which: the file's lines add up to
+ *  the saved net (a halala a line of rounding) → they carry it, nothing is subtracted; they add up to the saved net plus the saved
+ *  discount → they do not, it is subtracted as before; neither → the lines changed in the ERP and the short report cannot tell whether
+ *  the new totals carry the discount: refused (ERP_QUOTE_REASONS.documentDiscountUnknown), the saved quote stays as it is. */
 export function keepSavedFields(q:ErpQuotation,saved:Record<string,unknown>,prior:Partial<ErpQuoteMarker>):{quotation:ErpQuotation;terms:string;problem:string}{
  const rate=Number(saved.taxRate),vatRate=saved.taxRate!==undefined&&saved.taxRate!==''&&Number.isFinite(rate)&&rate>=0&&rate<=100?rate:q.vatRate;
- const documentDiscountCents=Math.max(0,Math.round(Number(prior.documentDiscount)*100)||0);
+ const savedDiscountCents=Math.max(0,Math.round(Number(prior.documentDiscount)*100)||0),savedNetCents=Math.round(Number(prior.net)*100);
+ const linesNetCents=q.lines.reduce((s,l)=>s+l.totalCents,0),slack=Math.max(1,q.lines.length);
+ const near=(cents:number)=>Number.isFinite(savedNetCents)&&Math.abs(cents-savedNetCents)<=slack;
+ const carried=savedDiscountCents>0&&near(linesNetCents),apart=savedDiscountCents>0&&!carried&&near(linesNetCents-savedDiscountCents);
+ const documentDiscountCents=apart?savedDiscountCents:0;
  const items=Array.isArray(saved.items)?saved.items as Record<string,unknown>[]:[];
  const lines=q.lines.map((line,index)=>{
   const savedText=String(items[index]?.description??''),head=line.itemName+' — ';
@@ -329,7 +339,7 @@ export function keepSavedFields(q:ErpQuotation,saved:Record<string,unknown>,prio
  const savedTax=Math.round(Number(saved.tax)*100),taxCents=netCents===Math.round(Number(prior.net)*100)&&Number.isFinite(savedTax)&&Math.abs(savedTax-worked)<=1?savedTax:worked;
  const quotation:ErpQuotation={...q,lines,vatRate,documentDiscountCents,netCents,taxCents,totalCents:netCents+taxCents,validUntil:typeof saved.validUntil==='string'?saved.validUntil:'',
   transactionId:q.transactionId||String(prior.transactionId??''),no:q.no||String(prior.no??''),dueDate:q.dueDate||String(prior.dueDate??'')};
- return {quotation,terms:String(saved.terms??''),problem:netCents<0?'خصم العرض المحفوظ من تقرير عروض الأسعار الكامل أكبر من صافي بنوده في هذا الملف':''};
+ return {quotation,terms:String(saved.terms??''),problem:savedDiscountCents>0&&!carried&&!apart?ERP_QUOTE_REASONS.documentDiscountUnknown:''};
 }
 /** The CRM record's id of a quotation: one per quotation number, whoever imports it (two imports racing write one record). */
 export const erpQuoteRecordId=async(key:string)=>'erp-quote-'+(await sha256(ERP_QUOTES_NAMESPACE+':'+key)).slice(0,32);
@@ -340,6 +350,8 @@ export const erpQuoteRecordId=async(key:string)=>'erp-quote-'+(await sha256(ERP_
 export type ErpQuoteStatus='new'|'update'|'unchanged'|'edited'|'refused'|'excluded';
 /** The words of the outcomes the screen and the report share (stored nowhere). */
 export const ERP_QUOTE_REASONS={
+ /** The short report over a quote the full report saved with a document discount, whose lines changed in the ERP (keepSavedFields). */
+ documentDiscountUnknown:'العرض المحفوظ عليه خصم على العرض كله وتغيّرت بنوده في هذا الملف، والتقرير المختصر لا يذكر هذا الخصم؛ يبقى العرض كما حُفظ',
  edited:'عُدِّل في الـCRM، تُرك كما هو',
  unchanged:'مطابق للمحفوظ؛ لا تغيير',
  update:'تغيّر في ERP؛ سيُحدَّث العرض المحفوظ',
@@ -414,7 +426,8 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
   // The short report over a quote the full report saved keeps what it does not carry (keepSavedFields).
   const savedMarker=existing?.kind==='quote'&&existing.data?._erp&&typeof existing.data._erp==='object'?existing.data._erp as Partial<ErpQuoteMarker>:null;
   const keep=q.report==='short'&&savedMarker?.source==='erp'&&savedMarker.report!=='short'?keepSavedFields(q,existing!.data,savedMarker):null;
-  if(keep?.problem){refuse(keep.problem);continue;}
+  // A quote edited by hand stays «edited» whatever the file says (as below), before the short report's own refusal.
+  if(keep?.problem){if(await sha256(canonicalQuoteFields(existing!.data))!==savedMarker!.appliedHash){entry.status='edited';entry.reason=ERP_QUOTE_REASONS.edited;continue;}refuse(keep.problem);continue;}
   const source=keep?.quotation||q;
   const {fields,crm,differ,lineDiscountCents,validUntilAdjusted}=erpQuoteFields(source);entry.totalsDiffer=differ;
   if(keep)fields.terms=keep.terms;
