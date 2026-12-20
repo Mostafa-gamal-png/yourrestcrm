@@ -92,12 +92,17 @@ q('SECRET-Q6', 'SECRET-OPP', '102', '2026-11-06');
 q('SECRET-Q7', 'SECRET-A', '102', '2026-11-07', data => ({...data, status: 'accepted'}));
 q('SECRET-Q8', 'SECRET-A', '102', '2026-11-08');
 m.prepare("UPDATE crm_records SET assigned_to='SECRET-GONE' WHERE id='SECRET-Q8'").run();
+// Q1: its employee mapped to another representative, a branch other than its customer's, a document discount and a price of three decimals.
+m.prepare("INSERT INTO crm_erp_employee_mappings(employee_id,rep_id,updated_by,updated_at) VALUES('٧٠٠١','SECRET-GONE','SECRET','x')").run();
+m.prepare("UPDATE crm_records SET branch='other', data=json_set(data,'$._erp.employeeCode','7001','$._erp.documentDiscount',50,'$.items[0].price',1.125,'$.performedBy','SECRET-REP') WHERE id='SECRET-Q1'").run();
 m.close();
 process.env.ERP_QUOTES_DIAG_DATABASE = moved;
 const movedReport = run();
 eq(movedReport.customerNow, {all: {same: 2, moved: 4, none: 1, shared: 1}, fromShortReportMonth: {same: 2, moved: 1, none: 0, shared: 0}}, 'the same customer (Arabic digits; a mapping deciding a shared code), the code moved, no customer, still shared');
 eq(movedReport.moveCheck, {wouldMove: 1, linkedByHand: 1, editedByHand: 1, repNotActive: 1}, 'of the moved: one the release would move, one linked by hand, one edited by hand, one of a representative who left');
 ok(movedReport.verdict.includes('WOULD MOVE: 1 (LINKED: 1, EDITED: 1, REP NOT ACTIVE: 1)'), 'the verdict says how many would move and why the rest stay');
+eq(movedReport.fullReport, {stillUnderCustomer: 2, repDiffersFromMapping: 1, noSavedMapping: 1, performedByDiffers: 1, branchDiffers: 1, documentDiscount: 1, documentDiscountOnly: 0, priceOverTwoDecimals: 1, lineWithoutCode: 2, lineWithoutCategory: 2, lineWithoutUnit: 2},
+  'of the full report\'s quotes still under their customer: a representative other than the mapped one, no mapping, «performed by», branch, document discount, prices');
 // The diagnose's hand-edit hash is the import's own (lib/erp-quotes.ts), compiled here: Arabic text, a missing field, a number as text.
 {
   // Compiled inside the project (.sites-runtime, as the other compiled tests) so its packages resolve; removed on exit.

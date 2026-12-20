@@ -16,6 +16,10 @@
 // would move when an import is confirmed by someone who reaches every customer and representative, and why the rest would stay: linked
 // by hand to a record that is not a customer, edited by hand (their quote fields no longer what the import wrote: the import's own
 // check, lib/erp-quotes.ts canonicalQuoteFields), or a representative who is no longer an active representative or marketing officer.
+// And (2026-12-20, the owner's short report from the start of the year would update 56 quotes saved from the full report): of the quotes
+// the full report saved that are still under their customer, how many have a representative other than the one their ERP employee is
+// mapped to now (or no saved mapping), a «performed by» other than their representative, a branch other than their customer's, a
+// document discount, a price with more than two decimals, or a line with no item code, category or unit; counts only.
 //   node erp-quotes.cjs                                          on the hosting account
 //   ERP_QUOTES_DIAG_DATABASE=<file> node erp-quotes.cjs           on a copy (tests)
 // No YR_* variable is ever used or set: the settings check refuses any YR_* value beside settings.cjs.
@@ -52,7 +56,10 @@ const sha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
 function run() {
   const db = new DatabaseSync(databaseFile(), {readOnly: true});
   try {
-    const rows = db.prepare("SELECT q.data, q.parent_id, q.assigned_to, p.kind AS parent_kind FROM crm_records q LEFT JOIN crm_records p ON p.id = q.parent_id WHERE q.kind = 'quote'").all();
+    const rows = db.prepare("SELECT q.data, q.parent_id, q.assigned_to, q.branch, p.kind AS parent_kind, p.branch AS parent_branch FROM crm_records q LEFT JOIN crm_records p ON p.id = q.parent_id WHERE q.kind = 'quote'").all();
+    const employeeKey = value => String(value ?? '').normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim().replace(/[٠-٩۰-۹]/g, d => String(d.charCodeAt(0) - (d >= '۰' ? 0x6f0 : 0x660)));
+    const mapped = new Map(db.prepare('SELECT employee_id, rep_id FROM crm_erp_employee_mappings').all().map(m => [employeeKey(m.employee_id), m.rep_id]));
+    const fullReport = {stillUnderCustomer: 0, repDiffersFromMapping: 0, noSavedMapping: 0, performedByDiffers: 0, branchDiffers: 0, documentDiscount: 0, documentDiscountOnly: 0, priceOverTwoDecimals: 0, lineWithoutCode: 0, lineWithoutCategory: 0, lineWithoutUnit: 0};
     const activeField = new Set(db.prepare("SELECT id FROM crm_members WHERE active = 1 AND role IN ('rep', 'marketing')").all().map(member => member.id));
     const moveCheck = {wouldMove: 0, linkedByHand: 0, editedByHand: 0, repNotActive: 0};
     // The customers a code points to now (lib/customer-identity.ts uniqueCustomerCodes: current codes, a mapping picking one holder).
@@ -83,6 +90,19 @@ function run() {
       const list = holders.get(codeKey(marker.customerCode)) || [];
       const state = !list.length ? 'none' : list.length > 1 ? 'shared' : list[0] === row.parent_id ? 'same' : 'moved';
       customerNow.all[state]++; if (date && date >= SHORT_REPORT_FROM) customerNow.fromShortReportMonth[state]++;
+      if (state === 'same' && marker.report !== 'short') {
+        fullReport.stillUnderCustomer++;
+        const items = Array.isArray(data.items) ? data.items : [], rep = mapped.get(employeeKey(marker.employeeCode));
+        const repDiffers = rep === undefined ? (fullReport.noSavedMapping++, false) : rep !== row.assigned_to;
+        if (repDiffers) fullReport.repDiffersFromMapping++;
+        if (data.performedBy !== row.assigned_to) fullReport.performedByDiffers++;
+        if (row.branch !== row.parent_branch) fullReport.branchDiffers++;
+        if (Number(marker.documentDiscount) > 0) { fullReport.documentDiscount++; if (!repDiffers && row.branch === row.parent_branch && data.performedBy === row.assigned_to) fullReport.documentDiscountOnly++; }
+        if (items.some(item => Math.abs(Number(item.price) * 100 - Math.round(Number(item.price) * 100)) > 1e-6)) fullReport.priceOverTwoDecimals++;
+        if (items.some(item => !item.code)) fullReport.lineWithoutCode++;
+        if (items.some(item => !item.category)) fullReport.lineWithoutCategory++;
+        if (items.some(item => !item.unit)) fullReport.lineWithoutUnit++;
+      }
       if (state === 'moved') {
         if (row.parent_kind !== 'customer') moveCheck.linkedByHand++;
         else if (sha256(canonicalQuoteFields(data)) !== marker.appliedHash) moveCheck.editedByHand++;
@@ -106,7 +126,7 @@ function run() {
     const rates = Object.keys(erp.taxRates);
     const verdict = !erp.count ? 'NO ERP QUOTES SAVED YET'
       : `ERP QUOTES: ${erp.count} / RATES: ${rates.join(', ')} / DOCUMENT DISCOUNT: ${erp.documentDiscount} / FROM ${SHORT_REPORT_FROM}: ${erp.fromShortReportMonth} / SHORT REPORT: ${erp.shortReport} / CUSTOMER MOVED: ${customerNow.all.moved}, NONE: ${customerNow.all.none}, SHARED: ${customerNow.all.shared} / WOULD MOVE: ${moveCheck.wouldMove} (LINKED: ${moveCheck.linkedByHand}, EDITED: ${moveCheck.editedByHand}, REP NOT ACTIVE: ${moveCheck.repNotActive}) / QUOTE IMPORTS: ${imports.count}${imports.newest[0] ? ', LAST ' + imports.newest[0].at : ''}`;
-    return {readOnly: true, quotes: rows.length, erp, own, customerNow, moveCheck, imports, verdict};
+    return {readOnly: true, quotes: rows.length, erp, own, customerNow, moveCheck, fullReport, imports, verdict};
   } finally { db.close(); }
 }
 
