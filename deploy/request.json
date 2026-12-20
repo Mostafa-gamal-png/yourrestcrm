@@ -1,1 +1,1 @@
-{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-ERP-Short-Quotes-20261219.zip","sha256":"fd83265af0bf22470da2977217f8eea01cb33881f27213f07aa0df798bf5293a","stage":"yourrest-crm-update-erp-short-quotes-20261219","helper":"yourrest-activate-update-erp-short-quotes.cjs"}
+{"mode":"diagnose","script":"scripts/diagnose/erp-quotes.cjs"}
