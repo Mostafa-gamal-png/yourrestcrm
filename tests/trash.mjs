@@ -23,7 +23,7 @@ process.on('exit',()=>fs.rmSync(out,{recursive:true,force:true}));
 fs.writeFileSync(path.join(out,'env.mjs'),'export const env=globalThis.testEnv;');
 fs.writeFileSync(path.join(out,'auth.mjs'),'export async function getApplicationUser(){return globalThis.testUser;}');
 // The products application's list is nudged after a write; here it is only counted.
-fs.writeFileSync(path.join(out,'mold-hook.mjs'),'export function nudgeMoldCustomers(o){(globalThis.nudges??=[]).push(o);}export function wakeMoldRetries(){}');
+fs.writeFileSync(path.join(out,'mold-hook.mjs'),'export function nudgeMoldCustomers(o){(globalThis.nudges??=[]).push(o);}export function nudgeMoldSalesSummary(){}export function wakeMoldRetries(){}');
 function compile(relative){
  if(seen.has(relative))return;seen.add(relative);
  const src=path.join(root,relative),dest=path.join(out,relative.replace(/\.tsx?$/,'.mjs'));

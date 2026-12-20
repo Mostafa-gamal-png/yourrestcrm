@@ -9,21 +9,19 @@
 // by the server (lib/mold-sales-summary-server.ts) and its tests; the read-only diagnose (scripts/diagnose/mold-sales-summary.cjs)
 // keeps the same rule and a test holds the two equal.
 
+// The route's body limit, its day and its answer live in mold-rules.mjs, so mold-client.mjs needs no other file (the hosting tools
+// copy those two); they are exported here too for the server and the tests.
+import {MOLD_SALES_BODY_LIMIT, moldSalesDate, moldSalesSummaryAnswer} from './mold-rules.mjs';
+export {MOLD_SALES_BODY_LIMIT, moldSalesDate, moldSalesSummaryAnswer};
+
 /** The CRM's mold products and the kind the receiver knows them by. */
 export const MOLD_SALES_KINDS = Object.freeze({'قوالب البلوك المتحركة': 'moving', 'قوالب البلوك الثابتة': 'fixed'});
 const KIND_ORDER = ['moving', 'fixed'];
 /** The receiver's limits: 8000 rows and 1 MB a call, a period of at most 3700 days. A call here covers at most 3000 days, so it holds
  *  at most 6000 rows (two kinds a day) and stays far under 1 MB. */
-export const MOLD_SALES_ROW_LIMIT = 8000, MOLD_SALES_SPAN_DAYS = 3700, MOLD_SALES_CALL_DAYS = 3000, MOLD_SALES_BODY_LIMIT = 1024 * 1024;
+export const MOLD_SALES_ROW_LIMIT = 8000, MOLD_SALES_SPAN_DAYS = 3700, MOLD_SALES_CALL_DAYS = 3000;
 const DAY_MS = 24 * 3600_000;
 
-/** A day as the receiver takes it (YYYY-MM-DD, a year from 2000 to 2100, a real calendar day), else null.
- *  @param {unknown} value @returns {string | null} */
-export function moldSalesDate(value) {
-  if (typeof value !== 'string' || !/^(20\d{2}|2100)-\d{2}-\d{2}$/.test(value)) return null;
-  const instant = new Date(value + 'T00:00:00Z');
-  return Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 10) === value ? value : null;
-}
 const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * DAY_MS).toISOString().slice(0, 10);
 const daysBetween = (from, to) => Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / DAY_MS);
 /** Rounded half away from zero, so a return is always the mirror of its sale. */
@@ -102,13 +100,6 @@ export function moldSalesCalls(period, days) {
 }
 export const moldSalesSpan = (from, to) => daysBetween(from, to) + 1;
 
-/** The receiver's answer to a call that went through: {from, to, received, removed, stored}; null for anything else. */
-export function moldSalesSummaryAnswer(json) {
-  if (!json || typeof json !== 'object') return null;
-  if (!moldSalesDate(json.from) || !moldSalesDate(json.to)) return null;
-  if (!['received', 'removed', 'stored'].every(key => Number.isSafeInteger(json[key]) && json[key] >= 0)) return null;
-  return {from: json.from, to: json.to, received: json.received, removed: json.removed, stored: json.stored};
-}
 /** The products application before its release of the route: 400 invalid_payload with fields ["route"] and nothing else. */
 export const moldSalesRouteMissing = answer => answer.kind === 'rejected' && answer.code === 'invalid_payload' && Array.isArray(answer.fields) && answer.fields.length === 1 && answer.fields[0] === 'route';
 

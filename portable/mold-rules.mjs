@@ -87,6 +87,8 @@ export const MOLD_CUSTOMERS_MAX = 20000;
 /** The salesmen route (2026-11-12, yourrest-products#54; portable/mold-salesmen.mjs): up to 256 KB and 1000 salesmen in one call. */
 export const MOLD_SALESMEN_BODY_LIMIT = 256 * 1024;
 export const MOLD_SALESMEN_MAX = 1000;
+/** The sales summary route (2026-12-20, yourrest-products#89; portable/mold-sales-summary.mjs): up to 1 MB in one call. */
+export const MOLD_SALES_BODY_LIMIT = 1024 * 1024;
 /** The cities as the production sheet writes them; a CRM city that is one of them is sent this way so production fills it in itself. */
 export const MOLD_SHEET_CITIES = ['Damam - الدمام', 'Riyadh - الرياض', 'Qassem - القصيم', 'Madina - المدينة', 'Jeddah - جده', 'MAkkah - مكة', 'Taif - الطائف', 'Khames - خميس مشيط', 'Jizan - جيزان'];
 /** The city of a mold request (the owner, 2026-11-14: «خلي المدينة … إجباري»): chosen from the sheet's cities, sent as the sheet writes
@@ -1168,4 +1170,18 @@ export function moldSalesmenAnswer(json) {
   if (!Array.isArray(json.deactivatedIds)) return null;
   const deactivatedIds = json.deactivatedIds.filter(id => typeof id === 'string' && MOLD_ID.test(id)).slice(0, MOLD_SALESMEN_MAX);
   return {received: json.received, inserted: json.inserted, updated: json.updated, deactivated: json.deactivated, activeSalesmen: json.activeSalesmen, deactivatedIds};
+}
+/** A day as the sales summary's receiver takes it (YYYY-MM-DD, a year from 2000 to 2100, a real calendar day), else null.
+ *  @param {unknown} value @returns {string | null} */
+export function moldSalesDate(value) {
+  if (typeof value !== 'string' || !/^(20\d{2}|2100)-\d{2}-\d{2}$/.test(value)) return null;
+  const instant = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 10) === value ? value : null;
+}
+/** The sales summary receiver's answer to a call that went through: {from, to, received, removed, stored}; null for anything else. */
+export function moldSalesSummaryAnswer(json) {
+  if (!json || typeof json !== 'object') return null;
+  if (!moldSalesDate(json.from) || !moldSalesDate(json.to)) return null;
+  if (!['received', 'removed', 'stored'].every(key => Number.isSafeInteger(json[key]) && json[key] >= 0)) return null;
+  return {from: json.from, to: json.to, received: json.received, removed: json.removed, stored: json.stored};
 }

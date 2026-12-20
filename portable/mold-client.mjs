@@ -3,8 +3,7 @@
 // the design files), and the bytes sent are the bytes signed. The secret is never returned, logged or put in an error. Used by the
 // server and the import tool.
 import {createHash, createHmac} from 'node:crypto';
-import {MOLD_BODY_LIMIT, MOLD_CUSTOMERS_BODY_LIMIT, MOLD_SALESMEN_BODY_LIMIT, moldOrdersNext, moldSalesmenAnswer, MOLD_TIMEOUT_MS, MOLD_DESIGN_MAX_BYTES, MOLD_DESIGN_LINE_LIMIT, MOLD_DESIGN_TIMEOUT_MS, moldDesignContentType, moldDesignFileEntry, moldDispositionName, moldStatusObject, readMoldAnswer} from './mold-rules.mjs';
-import {MOLD_SALES_BODY_LIMIT, moldSalesSummaryAnswer} from './mold-sales-summary.mjs';
+import {MOLD_BODY_LIMIT, MOLD_CUSTOMERS_BODY_LIMIT, MOLD_SALESMEN_BODY_LIMIT, MOLD_SALES_BODY_LIMIT, moldOrdersNext, moldSalesmenAnswer, moldSalesSummaryAnswer, MOLD_TIMEOUT_MS, MOLD_DESIGN_MAX_BYTES, MOLD_DESIGN_LINE_LIMIT, MOLD_DESIGN_TIMEOUT_MS, moldDesignContentType, moldDesignFileEntry, moldDispositionName, moldStatusObject, readMoldAnswer} from './mold-rules.mjs';
 
 /** X-YR-Signature: lower-case hex HMAC-SHA256 of "<timestamp>\n<METHOD>\n<route>\n<sha256-hex(body as sent)>" with the secret. */
 export function moldSignature(secret, timestamp, method, route, body) {

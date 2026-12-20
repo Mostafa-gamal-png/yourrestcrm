@@ -186,4 +186,10 @@ eq(diagnose.summarize(rows), moldSalesDays(rows), 'the diagnose: the same days a
 eq(['2026-03-05', '1999-12-31', '2026-02-30', 'x'].map(diagnose.salesDate), ['2026-03-05', '1999-12-31', '2026-02-30', 'x'].map(moldSalesDate), 'the same days taken');
 for (const line of [item(M, 1, 0.005), item(F, -0.000001, 3), item(M, 1, -5), item('x', 1, 1), item(M, 1e8, 1)]) eq(diagnose.salesLine(line), moldSalesLine(line), 'the same line: ' + JSON.stringify(line));
 
+// ---- the hosting tools copy mold-client.mjs with mold-rules.mjs only (scripts/mold-link, the mold diagnoses): the client must need no
+// other file of the CRM. The first gate of this change failed seven tests on it (the client imported mold-sales-summary.mjs).
+const localImports = file => [...readFileSync(new URL('../portable/' + file, import.meta.url), 'utf8').matchAll(/\bfrom\s+['"](\.[^'"]+)['"]/g)].map(match => match[1]);
+eq(localImports('mold-client.mjs'), ['./mold-rules.mjs'], 'the client imports mold-rules.mjs and nothing else of the CRM');
+eq(localImports('mold-rules.mjs'), [], 'and the rules import nothing of the CRM');
+
 console.log(`mold sales summary unit: ${checks} checks passed`);
