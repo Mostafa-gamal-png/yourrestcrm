@@ -25,7 +25,10 @@ try {
   const owner = app.as(await app.login('owner'));
   const audit = async () => (await app.db.prepare("SELECT detail FROM crm_audit WHERE record_id='mold-salesmen' AND action='mold-salesmen:sync' ORDER BY created_at").all()).results.map(row => JSON.parse(row.detail));
   const state = async () => JSON.parse((await app.db.prepare("SELECT owner_id AS state FROM crm_settings WHERE id='mold-salesmen'").first())?.state ?? 'null');
-  const setState = async change => app.db.prepare("UPDATE crm_settings SET owner_id=? WHERE id='mold-salesmen'").bind(JSON.stringify({...await state(), ...change})).run();
+  // The sender writes its audit line and then its state: a change made between the two would be overwritten, and the state it read
+  // would lack the last send (2026-12-20: that sent a seventh upsert once in the gates' pool). Wait for the state of the last audit line.
+  const settled = async () => { const row = await app.db.prepare("SELECT created_at FROM crm_audit WHERE record_id='mold-salesmen' AND action='mold-salesmen:sync' ORDER BY created_at DESC LIMIT 1").first(); return !row || (await state())?.last?.at === row.created_at; };
+  const setState = async change => { await until(settled, 'the sender\'s state of its last audit line'); return app.db.prepare("UPDATE crm_settings SET owner_id=? WHERE id='mold-salesmen'").bind(JSON.stringify({...await state(), ...change})).run(); };
   const team = async () => (await owner('/api/crm')).json().members;
   const saveMember = async (id, change) => { const old = (await team()).find(member => member.id === id); const {editToken, ...data} = old; return owner('/api/crm', {method: 'POST', body: {action: 'member', memberSnapshot: editToken, data: {id: data.id, name: data.name, email: data.email, role: data.role, branch: data.branch, supervisorId: data.supervisorId || '', regionScope: data.regionScope || 'all', active: data.active, target: data.target || 0, ...change}}}); };
 

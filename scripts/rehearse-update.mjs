@@ -285,6 +285,9 @@ try {
   lines.length = 0;
   const state = await helper.run(paths, 'apply', {log});
   assert(lines.some(line => line.includes('STOPPING IT NOW')) && lines.some(line => line.startsWith('APP PROCESSES STOPPED: ')), 'the activator says it stopped the running application');
+  // The activator counts a process that has exited and waits for its parent (here, this script) as stopped; Node.js learns of the exit
+  // on its next turn of the event loop, so the child is given a moment to be reaped (2026-12-20: read before that once, «true !== false»).
+  for (const end = Date.now() + 5_000; a.running && Date.now() < end;) await sleep(50);
   assert.equal(a.running, false, 'the running application was stopped by the activator');
   note('the application was running again; the activator stopped it itself and switched', {stopped: lines.filter(line => line.includes('STOPPING IT NOW') || line.startsWith('APP PROCESSES STOPPED'))});
   assert(lines.includes('START APP IN CPANEL'), 'the activator asks for Start App');

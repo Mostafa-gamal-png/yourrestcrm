@@ -17,7 +17,9 @@
 // was cleared is no candidate for its old code (no «مسجل لأكثر من عميل», even against a stored mapping to it), its old code's quotations
 // go to the customer that carries it now or to nobody, and the customer form writes no ERP code (2026-11-12: only the ERP customers import does).
 // The short report («ReportsQuoteD», 2026-12-19, .xlsx): previewed as itself (VAT 15%), a new quotation imported valid until its date, and
-// over a quote the full report saved: the same lines unchanged, a changed line updated keeping the saved VAT, discount, validity and terms.
+// over a quote the full report saved: the same lines unchanged; a changed line updated keeping the saved VAT, validity and terms, or, when
+// the saved quote has a whole-quotation discount, refused (2026-12-20: the short report's lines already carry that discount and the file
+// does not say it, so it is never taken a second time).
 // Synthetic fixtures only: temporary SQLite, mocked sendmail, never the owner's file.
 import assert from 'node:assert/strict';
 import {bootBuiltApp} from '../scripts/lib/built-app.mjs';
@@ -290,13 +292,22 @@ try {
   const full1002 = await record('Qut-1002');
   const changedRows = shortRows.map((row, index) => index === 2 ? row.map((cell, i) => i === 11 ? {t: 'n', v: '5'} : i === 14 || i === 19 ? {t: 'n', v: '1252.5'} : cell) : row);
   const sp2 = (await shortPost(changedRows)).json();
-  eq(Object.fromEntries(sp2.quotations.map(q => [q.code, q.status])), {'Qut-1200': 'unchanged', 'Qut-1002': 'update'}, 'a changed line of the full report\'s quote: an update');
-  const shortUpdate = await post('owner', {action: 'commit', fileName: 'ReportsQuoteD_synthetic.xlsx', base64: erpShortQuotesXlsx(changedRows).toString('base64'), ...choices, previewToken: sp2.previewToken, requestId: crypto.randomUUID()});
-  eq([shortUpdate.status, shortUpdate.json().updatedCount], [200, 1], 'updated');
+  eq(Object.fromEntries(sp2.quotations.map(q => [q.code, q.status])), {'Qut-1200': 'unchanged', 'Qut-1002': 'refused'}, 'a changed line of a full report\'s quote with a whole-quotation discount: refused');
+  eq(sp2.quotations.find(q => q.code === 'Qut-1002').reason, 'العرض المحفوظ عليه خصم على العرض كله وتغيّرت بنوده في هذا الملف، والتقرير المختصر لا يذكر هذا الخصم؛ يبقى العرض كما حُفظ', 'its reason');
   const kept1002 = await record('Qut-1002');
-  eq([kept1002.version, kept1002.data.items[1].quantity, kept1002.data.taxRate, kept1002.data.discount, kept1002.data.validUntil, kept1002.data.terms, kept1002.data.items[0].description, kept1002.data._erp.report, kept1002.data._erp.importedAt],
-    [full1002.version + 1, 5, full1002.data.taxRate, full1002.data.discount, full1002.data.validUntil, full1002.data.terms, full1002.data.items[0].description, undefined, full1002.data._erp.importedAt], 'the saved VAT rate, discount, validity, terms and description kept');
-  eq([kept1002.data.subtotal, kept1002.data.tax, kept1002.data.total], [19252.5, 2797.88, 21450.38], 'its figures worked from the new lines (net 18,652.50 after the kept discount, VAT 15%)');
+  eq([kept1002.version, kept1002.data.items[1].quantity, kept1002.data.discount, kept1002.data.total], [full1002.version, full1002.data.items[1].quantity, full1002.data.discount, full1002.data.total], 'the preview changed nothing of it');
+  // A full report's quote with no whole-quotation discount (Qut-1001): the same lines unchanged, a changed line updated keeping its fields.
+  const q1001Rows = qty => shortQuotation({code: 'Qut-1001', date: '2026/11/03', customerCode: '101', empCode: '7001', empName: 'أحمد المندوب', lines: [{name: 'قالب بلوك 20 سم', qty, price: 18000, code: '10010001'}]});
+  const full1001 = await record('Qut-1001');
+  eq((await shortPost(q1001Rows(2))).json().quotations[0].status, 'unchanged', 'the same lines in the short report: unchanged');
+  const sp3 = (await shortPost(q1001Rows(3))).json();
+  eq([sp3.quotations[0].code, sp3.quotations[0].status], ['Qut-1001', 'update'], 'a changed line: an update');
+  const shortUpdate = await post('owner', {action: 'commit', fileName: 'ReportsQuoteD_synthetic.xlsx', base64: erpShortQuotesXlsx(q1001Rows(3)).toString('base64'), ...choices, previewToken: sp3.previewToken, requestId: crypto.randomUUID()});
+  eq([shortUpdate.status, shortUpdate.json().updatedCount], [200, 1], 'updated');
+  const kept1001 = await record('Qut-1001');
+  eq([kept1001.version, kept1001.data.items[0].quantity, kept1001.data.taxRate, kept1001.data.discount, kept1001.data.validUntil, kept1001.data.terms, kept1001.data.items[0].description, kept1001.data._erp.report, kept1001.data._erp.importedAt],
+    [full1001.version + 1, 3, full1001.data.taxRate, full1001.data.discount, full1001.data.validUntil, full1001.data.terms, full1001.data.items[0].description, undefined, full1001.data._erp.importedAt], 'the saved VAT rate, discount, validity, terms and description kept');
+  eq([kept1001.data.subtotal, kept1001.data.tax, kept1001.data.total], [54000, 8100, 62100], 'its figures worked from the new lines (VAT 15%)');
   // 10. A saved quote whose ERP code points to another customer now (an ERP customers import moved the code; the owner, 2026-12-20,
   // «انقلهم»): moved there by any import, even of a file that does not hold it, with nothing else changed; one «تعديل» line says so.
   const before1002 = await record('Qut-1002');
