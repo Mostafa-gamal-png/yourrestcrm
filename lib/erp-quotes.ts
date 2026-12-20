@@ -336,9 +336,10 @@ export const erpQuoteSourceHash=(q:ErpQuotation)=>sha256(JSON.stringify([q.code,
 /** A quotation of the short report over a quote saved from the full report: what the short report does not carry stays as saved (the VAT
  *  rate, the document's discount, the validity, the terms, a line's description after its item name, the ERP's transaction, number and
  *  due date); its lines, date, customer and employee are the file's, and the figures are worked from them as the CRM works them.
- *  The document's discount (2026-12-20): the owner's short report from the start of the year would have updated the 56 quotes the full
- *  report saved with a document discount, and only those (no other difference on the live site), because its line totals already carry
- *  that discount; subtracted again, the quote came out lower than in the ERP. So the saved net decides which: the file's lines add up to
+ *  The document's discount (2026-12-20): read as the reason the owner's short report from the start of the year updated 56 quotes (the
+ *  full report had saved 57 with a document discount); the counts of the release after it point to the 56 being the full report's quotes with
+ *  several lines, listed in the other order (inSavedOrder). A short report's line totals carry that discount all the same, and subtracted
+ *  again the quote came out lower than in the ERP. So the saved net decides which: the file's lines add up to
  *  the saved net (a halala a line of rounding) → they carry it, nothing is subtracted; they add up to the saved net plus the saved
  *  discount → they do not, it is subtracted as before; neither → the lines changed in the ERP and the short report cannot tell whether
  *  the new totals carry the discount: refused (ERP_QUOTE_REASONS.documentDiscountUnknown), the saved quote stays as it is.
@@ -365,6 +366,22 @@ export function keepSavedFields(q:ErpQuotation,saved:Record<string,unknown>,prio
  const quotation:ErpQuotation={...q,lines,vatRate,documentDiscountCents,netCents,taxCents,totalCents:netCents+taxCents,validUntil:typeof saved.validUntil==='string'?saved.validUntil:'',
   transactionId:q.transactionId||String(prior.transactionId??''),no:q.no||String(prior.no??''),dueDate:q.dueDate||String(prior.dueDate??'')};
  return {quotation,terms:String(saved.terms??''),asSaved,problem:savedDiscountCents>0&&!asSaved&&!apart?ERP_QUOTE_REASONS.documentDiscountUnknown:''};
+}
+/** The file's lines in the order of the saved quote's items when they are the same lines in another order (each saved item matched to a
+ *  line of its item code and quantity, of its price first): the ERP's two reports list a quotation's lines in opposite orders (the live
+ *  site, 2026-12-20: of the 56 quotes the full report saved with several lines 23% are in their codes' order and 61% in the reverse, the
+ *  short report the mirror of it), and the order alone is no change. Anything else (another count, item or quantity) keeps the file's. */
+export function inSavedOrder(q:ErpQuotation,saved:Record<string,unknown>):ErpQuotation{
+ const items=Array.isArray(saved.items)?saved.items as Record<string,unknown>[]:[];
+ if(q.lines.length<2||items.length!==q.lines.length)return q;
+ const left=[...q.lines],ordered:ErpQuoteLine[]=[];
+ for(const item of items){
+  const same=(line:ErpQuoteLine)=>line.itemCode===String(item.code??'')&&line.quantity===Number(item.quantity);
+  let at=left.findIndex(line=>same(line)&&line.price===Number(item.price));if(at<0)at=left.findIndex(same);
+  if(at<0)return q;
+  ordered.push(left.splice(at,1)[0]);
+ }
+ return ordered.every((line,index)=>line===q.lines[index])?q:{...q,lines:ordered};
 }
 /** A quote kept as saved: the file's fields with the saved quote's money (its items' prices, its discount, subtotal, tax and total). The
  *  items are the same items in the same quantities (keepSavedFields asSaved), so only their prices are taken. */
@@ -436,8 +453,10 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
  const byKey=new Map<string,Row>(),byNumber=new Map<string,Row>(),byId=new Map(input.records.map(row=>[row.id,row]));
  for(const row of input.records){if(row.kind!=='quote')continue;const marker=row.data?._erp;if(marker&&typeof marker.key==='string')byKey.set(marker.key,row);else if(row.data?.number)byNumber.set(erpQuoteKey(row.data.number),row);}
  const out:ErpQuotePlanEntry[]=[];
- for(const q of input.file.quotations){
-  const recordId=await erpQuoteRecordId(q.key),existing=byKey.get(q.key)||input.records.find(r=>r.id===recordId);
+ for(const fileQuote of input.file.quotations){
+  const recordId=await erpQuoteRecordId(fileQuote.key),existing=byKey.get(fileQuote.key)||input.records.find(r=>r.id===recordId);
+  // A saved quote's lines in another order are read in the saved order (inSavedOrder), so the order alone never updates it.
+  const q=existing?.kind==='quote'&&existing.data?._erp?inSavedOrder(fileQuote,existing.data):fileQuote;
   const entry:ErpQuotePlanEntry={key:q.key,code:q.code,rows:q.rows,date:q.date,customerCode:q.customerCode,customerName:q.customerName,employeeCode:q.employeeCode,employeeName:q.employeeName,lineCount:q.lines.length||q.rows.length,totalCents:q.totalCents,status:'refused',reason:'',recordId:existing?.id||recordId,version:existing?.version||0,customerId:'',customerLabel:'',repId:'',repName:'',branch:'',totalsDiffer:false};
   out.push(entry);
   const refuse=(reason:string)=>{entry.status='refused';entry.reason=reason;};

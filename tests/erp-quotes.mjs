@@ -307,6 +307,30 @@ const foldedMoved=(await plan(shortFile(shortQuotation({code:'Qut-9626',date:'20
 eq([foldedMoved.status,foldedMoved.customerId,foldedMoved.changed,foldedMoved.data?.items?.[0]?.price,foldedMoved.data?.discount,foldedMoved.data?.total,foldedMoved.data?._erp?.report],['update','c2',['customer'],3600,150,3967.5,undefined],'its code points to another customer: moved, its money as saved');
 const movedAgain=(await plan(shortFile(shortQuotation({code:'Qut-9626',date:'2026/11/03',lines:[{name:'قالب',qty:1,price:3450,code:'90000001'}]})),[...movedTo,asSaved(foldedMoved)],{codes:I.uniqueCustomerCodes(movedTo)}))[0];
 eq([movedAgain.status,movedAgain.customerId],['unchanged','c2'],'the same file again after the move: unchanged');
+// The ERP's two reports list a quotation's lines in opposite orders (the live site, 2026-12-20: of the full report's quotes with several
+// lines 23% are in their codes' order and 61% the reverse, the short report the mirror of it): the order alone is no change.
+const threeLines=[{name:'قالب أ',qty:2,price:900,code:'90000011'},{name:'قالب ب',qty:1,price:700,code:'90000012'},{name:'جلبة',qty:4,price:25,code:'90000013-2'}];
+const fullThree=(await plan(fileOf(quotation({code:'Qut-9630',customerCode:'101',lines:threeLines})),records))[0];
+const shortOf=(code,lines)=>shortFile(shortQuotation({code,date:'2026/11/03',lines}));
+const reversed=(await plan(shortOf('Qut-9630',[...threeLines].reverse()),[...records,asSaved(fullThree)]))[0];
+eq([reversed.status,reversed.reason],['unchanged',Q.ERP_QUOTE_REASONS.unchanged],'the short report with the lines in the reverse order: unchanged');
+eq((await plan(shortOf('Qut-9630',[threeLines[1],threeLines[0],threeLines[2]]),[...records,asSaved(fullThree)]))[0].status,'unchanged','in another order: unchanged');
+const reorderedChange=(await plan(shortOf('Qut-9630',[threeLines[2],{...threeLines[1],price:750},threeLines[0]]),[...records,asSaved(fullThree)]))[0];
+eq([reorderedChange.status,reorderedChange.changed,reorderedChange.data?.items?.map(item=>item.code)],['update',['prices','totals'],['90000011','90000012','90000013-2']],'reversed with a price changed: only the price, the lines kept in the saved order');
+const swapped=(await plan(shortOf('Qut-9630',[{...threeLines[0],qty:1},{...threeLines[1],qty:2},threeLines[2]]),[...records,asSaved(fullThree)]))[0];
+eq([swapped.status,swapped.changed[0]],['update','lines'],'the quantities swapped between two items: a real change of the lines');
+const fewer=(await plan(shortOf('Qut-9630',[threeLines[1],threeLines[0]]),[...records,asSaved(fullThree)]))[0];
+eq([fewer.status,fewer.changed[0]],['update','lines'],'a line fewer: a real change');
+const foldedTwoReversed=(await plan(shortFile(shortQuotation({code:'Qut-9627',date:'2026/11/03',lines:[{name:'اكسسوارات',qty:1,price:300,code:'90000003'},{name:'قالب',qty:1,price:8800,code:'90000002'}]})),[...records,asSaved(foldedTwo)]))[0];
+eq(foldedTwoReversed.status,'unchanged','the whole-quotation discount folded into a price, the lines in the reverse order: unchanged');
+const twice=[{name:'قالب',qty:1,price:500,code:'90000021'},{name:'قالب',qty:1,price:400,code:'90000021'}];
+const fullTwice=(await plan(fileOf(quotation({code:'Qut-9631',customerCode:'101',lines:twice})),records))[0];
+eq((await plan(shortOf('Qut-9631',[...twice].reverse()),[...records,asSaved(fullTwice)]))[0].status,'unchanged','one item on two lines at two prices, reversed: matched by its price, unchanged');
+eq((await plan(fileOf(quotation({code:'Qut-9630',customerCode:'101',lines:[...threeLines].reverse()})),[...records,asSaved(fullThree)]))[0].status,'unchanged','the full report again with its lines reordered: unchanged');
+const shortThree=(await plan(shortOf('Qut-9632',threeLines),records))[0];
+eq([shortThree.status,shortThree.data._erp.report],['new','short'],'a new quote of the short report');
+eq((await plan(shortOf('Qut-9632',[...threeLines].reverse()),[...records,asSaved(shortThree)]))[0].status,'unchanged','the short report again with its lines reordered: unchanged');
+eq((await plan(shortOf('Qut-9630',[threeLines[2],{...threeLines[1],price:750},threeLines[0]]),[...records,asSaved(reorderedChange)]))[0].status,'unchanged','the same file again after the price update: unchanged');
 eq((await plan(shortFile(shortQuotation({code:'Qut-623',customerCode:'999',lines:[{name:'قالب',qty:1,price:10}]}),shortQuotation({code:'Qut-624',empName:'مبيعات مكتب',lines:[{name:'قالب',qty:1,price:10}]})),records)).map(p=>p.status),['refused','excluded'],'a customer not in the CRM and «مبيعات مكتب»: as for the full report');
 // ---- Saved quotes moved by their ERP code (the owner, 2026-12-20: «انقلهم») -------------------------------------------------------
 // After an ERP customers import a code may point to another customer: a quote an earlier file saved moves there even when this file does

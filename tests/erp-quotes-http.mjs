@@ -300,6 +300,10 @@ try {
   const foldedRows = shortQuotation({code: 'Qut-1002', date: '2026/11/03', customerCode: '102', empCode: '7001', empName: 'أحمد المندوب', lines: [{name: 'قالب انترلوك', qty: 2, price: 8700, code: '10020001'}, {name: 'جلبة إضافية', qty: 4, price: 250.5, code: '10030002-1', unit: 'قطعة / PC'}]});
   const spFolded = (await shortPost(foldedRows)).json();
   eq([spFolded.quotations[0].status, spFolded.quotations[0].totalCents, spFolded.summary.updateCount, spFolded.summary.changeCounts], ['unchanged', Math.round(full1002.data.total * 100), 0, undefined], 'the price after the whole-quotation discount: unchanged, the saved total shown');
+  // The two reports list a quotation's lines in opposite orders (2026-12-20): the same lines reversed are no change.
+  const reversedRows = shortQuotation({code: 'Qut-1002', date: '2026/11/03', customerCode: '102', empCode: '7001', empName: 'أحمد المندوب', lines: [{name: 'جلبة إضافية', qty: 4, price: 250.5, code: '10030002-1', unit: 'قطعة / PC'}, {name: 'قالب انترلوك', qty: 2, price: 8700, code: '10020001'}]});
+  const spReversed = (await shortPost(reversedRows)).json();
+  eq([spReversed.quotations[0].status, spReversed.summary.updateCount, spReversed.summary.refusedCount], ['unchanged', 0, 0], 'the same lines in the reverse order: unchanged');
   // A full report's quote with no whole-quotation discount (Qut-1001): the same lines unchanged, a changed line updated keeping its fields.
   const q1001Rows = qty => shortQuotation({code: 'Qut-1001', date: '2026/11/03', customerCode: '101', empCode: '7001', empName: 'أحمد المندوب', lines: [{name: 'قالب بلوك 20 سم', qty, price: 18000, code: '10010001'}]});
   const full1001 = await record('Qut-1001');
