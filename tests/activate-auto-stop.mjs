@@ -48,7 +48,7 @@ const sleepNow = async () => {};
   fake(root, 41008, {cwd: elsewhere, argv: ['node', 'other.js'], comm: 'node', fds: [path.join(home, 'yourrest-crm-data-other/database.sqlite')]});
   fake(root, 41009, {cwd: p.app, argv: ['/usr/bin/nodemon', 'x'], comm: 'nodemon'});
   eq(appServerProcesses(p, root).sort(), ['41001', '41002', '41003', '41004'], 'lsnode and node processes holding the app or its data');
-  assert.throws(() => ensureStopped(p, root), {code: 'APP_OR_DATA_STILL_IN_USE'}); checks++;
+  assert.throws(() => ensureStopped(p, root, quiet), {code: 'APP_OR_DATA_STILL_IN_USE'}); checks++;
 }
 
 // 2. Neither this helper, nor the shell or terminal chain that started it, is ever a target.
@@ -111,7 +111,7 @@ const sleepNow = async () => {};
   fake(root, next, {cwd: p.app, argv: ['node', 'app.cjs']});
   const kill = (id) => { gone(root, id); next++; fake(root, next, {cwd: p.app, argv: ['node', 'app.cjs']}); };
   eq(await terminateApp(p, {procRoot: root, kill, sleep: sleepNow, log: quiet, rounds: 3}), 3, 'three rounds and no more');
-  assert.throws(() => ensureStopped(p, root), {code: 'APP_OR_DATA_STILL_IN_USE'}); checks++;
+  assert.throws(() => ensureStopped(p, root, quiet), {code: 'APP_OR_DATA_STILL_IN_USE'}); checks++;
 }
 
 // 8. Signal failures are reported, not thrown: ensureStopped stays the judge.
@@ -121,7 +121,7 @@ const sleepNow = async () => {};
   const kill = () => { throw Object.assign(new Error('denied'), {code: 'EPERM'}); };
   eq(await terminateApp(p, {procRoot: root, kill, sleep: sleepNow, log: line => log.push(line), graceMs: 500, forceMs: 500, pollMs: 250, rounds: 1}), 0);
   ok(log.some(line => line.startsWith('COULD NOT SIGNAL PROCESS 48001: EPERM')));
-  assert.throws(() => ensureStopped(p, root), {code: 'APP_OR_DATA_STILL_IN_USE'}); checks++;
+  assert.throws(() => ensureStopped(p, root, quiet), {code: 'APP_OR_DATA_STILL_IN_USE'}); checks++;
 }
 
 // 9. Nothing running: nothing is signalled and nothing is printed.
@@ -155,6 +155,26 @@ if(fs.existsSync('/proc/self/stat')) {
   ok(source.includes('terminate = stopped === ensureStopped ? terminateApp : null'), 'default only with the real strict check');
   ok(/if\(terminate\) await terminate\(p,\{log\}\);\n  stopped\(p\);\n  \/\/ mkdir is exclusive/.test(source), 'right before the first strict check, ahead of any lock');
   ok(source.indexOf("if(mode === 'check')") < source.indexOf('await terminate('), 'after the --check return');
+}
+
+// 12. A refusal names its holders first: the program's own name cut before any path, its id, its age when /proc gives it, and why;
+// never a command line or a path, since the deploy's log is public. Nothing held: nothing is said.
+{
+  const root = dir('proc-named'), lines = [];
+  fake(root, 49001, {cwd: p.app, argv: [`lsnode:${p.app}/`], comm: `lsnode:${home.slice(0, 7)}`});
+  fs.writeFileSync(path.join(root, '49001', 'stat'), `49001 (lsnode:${home.slice(0, 7)}) S 1 ${Array(17).fill(0).join(' ')} 500000 0 0\n`);
+  fs.writeFileSync(path.join(root, 'uptime'), '5012.34 9000.00\n');
+  fake(root, 49002, {cwd: elsewhere, argv: ['/bin/bash', `${p.data}/x.sh`], comm: 'bash', fds: [path.join(p.data, 'database.sqlite')]});
+  fake(root, 49003, {cwd: elsewhere, argv: ['node', 'other-project.js'], comm: 'node'});
+  assert.throws(() => ensureStopped(p, root, line => lines.push(line)), {code: 'APP_OR_DATA_STILL_IN_USE'}); checks++;
+  eq(lines.sort(), [
+    'STILL IN USE BY: bash (PROCESS 49002; COMMAND NAMES THE DATA, OPEN FILE IN THE DATA)',
+    'STILL IN USE BY: lsnode: (PROCESS 49001, STARTED 12 S AGO; WORKING IN THE APP, COMMAND NAMES THE APP)',
+  ], 'each holder once, with what it held');
+  ok(lines.every(line => !line.includes(home) && !line.includes('/')), 'no path in the public log');
+  const empty = dir('proc-named-empty'), none = [];
+  fake(empty, 49004, {cwd: elsewhere, argv: ['node', 'other-project.js'], comm: 'node'});
+  ensureStopped(p, empty, line => none.push(line)); eq(none, [], 'nothing held, nothing said');
 }
 
 fs.rmSync(work, {recursive: true, force: true});
