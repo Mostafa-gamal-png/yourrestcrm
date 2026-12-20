@@ -351,7 +351,11 @@ export const ERP_QUOTE_REASONS={
  repOutside:'المندوب المرتبط خارج نطاق فريقك أو منطقتك',
  numberTaken:'رقم العرض مستخدم لعرض سعر أُنشئ في الـCRM؛ لن يُستبدل',
  recordOutside:'العرض محفوظ لمندوب خارج نطاق فريقك؛ لن يُعدَّل',
- customerChanged:'تغيّر عميل العرض في ERP؛ لن يُنقل العرض المحفوظ إلى عميل آخر تلقائيًا',
+ /** The quotation's ERP customer code now points to another CRM customer (the ERP customers import moved the code, or a shared code was
+  *  mapped to another of its customers): the owner, 2026-12-20 («انقلهم»): the saved quote moves to that customer, unless edited by hand. */
+ moved:'كود ERP لعميل هذا العرض صار لعميل آخر في الـCRM؛ سيُنقل العرض إليه',
+ /** The same for a quote an earlier file saved, which this file does not hold: moved by its saved ERP customer code alone. */
+ movedSaved:'عرض محفوظ من ملف سابق، وكود ERP لعميله صار لعميل آخر في الـCRM؛ سيُنقل العرض إليه',
  /** «مبيعات مكتب» (the ERP sales import's words, lib/erp-sales-server.ts): another company's quotations, never written nor mapped. */
  office:'مبيعات مكتب: عروض شركة أخرى مستبعدة تلقائيًا',
  /** An employee marked «مبيعات مكتب (مستبعد)» (lib/erp-office-employees.ts): excluded the same way; a quotation imported earlier stays. */
@@ -365,6 +369,8 @@ export type ErpQuotePlanEntry={
  key:string;code:string;rows:number[];date:string;customerCode:string;customerName:string;employeeCode:string;employeeName:string;lineCount:number;totalCents:number;
  status:ErpQuoteStatus;reason:string;recordId:string;version:number;customerId:string;customerLabel:string;repId:string;repName:string;branch:string;totalsDiffer:boolean;
  data?:Record<string,unknown>;before?:Record<string,unknown>;
+ /** A move: the customer the saved quote is under now (customerId is the one its ERP code points to). */
+ movedFrom?:string;
 };
 export type PlanInput={
  file:ErpQuotesFile;records:Row[];visibleIds:Set<string>;codes:Map<string,Row[]>;
@@ -421,11 +427,34 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
   const prior=existing.data._erp as ErpQuoteMarker;
   // Edited by hand after the import (its quote fields are no longer what the import wrote): left as it is, whatever the file says.
   if(await sha256(canonicalQuoteFields(existing.data))!==prior.appliedHash){entry.status='edited';entry.reason=ERP_QUOTE_REASONS.edited;continue;}
-  if(existing.parentId!==customer.id){refuse(ERP_QUOTE_REASONS.customerChanged);continue;}
+  // Its ERP code points to another customer now: moved there (the owner, 2026-12-20), with whatever else the file changes.
+  const movedFrom=existing.parentId!==customer.id?existing.parentId||'':'';
   // Over a quote the full report saved, the short report's content hash is not the full one's: the quote as it stays decides.
-  if((prior.sourceHash===sourceHash||!!keep)&&prior.appliedHash===appliedHash&&existing.assignedTo===rep.id&&existing.data.performedBy===rep.id&&existing.branch===customer.branch){entry.status='unchanged';entry.reason=ERP_QUOTE_REASONS.unchanged;continue;}
-  entry.status='update';entry.reason=ERP_QUOTE_REASONS.update;entry.before={...fieldsOf(existing.data),repId:existing.assignedTo};
+  if(!movedFrom&&(prior.sourceHash===sourceHash||!!keep)&&prior.appliedHash===appliedHash&&existing.assignedTo===rep.id&&existing.data.performedBy===rep.id&&existing.branch===customer.branch){entry.status='unchanged';entry.reason=ERP_QUOTE_REASONS.unchanged;continue;}
+  entry.status='update';entry.reason=movedFrom?ERP_QUOTE_REASONS.moved:ERP_QUOTE_REASONS.update;entry.before={...fieldsOf(existing.data),repId:existing.assignedTo,...(movedFrom?{customerId:movedFrom}:{})};
+  if(movedFrom)entry.movedFrom=movedFrom;
   entry.data={...existing.data,...data,_erp:marker(prior)};
+ }
+ // The quotes earlier files saved that this file does not hold, whose ERP customer code points to another customer now: moved there with
+ // nothing else changed (their quote fields, representative and marker kept, the marker noting who moved them and when). Left alone: a
+ // quote edited by hand, a code no customer or several customers carry, a quote or customer outside the importer's reach, «مبيعات مكتب».
+ const inFile=new Set(input.file.quotations.map(q=>q.key));
+ for(const row of input.records){
+  if(row.kind!=='quote'||!row.data?._erp||typeof row.data._erp!=='object')continue;
+  const saved=row.data._erp as Partial<ErpQuoteMarker>;
+  if(saved.source!=='erp'||typeof saved.key!=='string'||inFile.has(saved.key))continue;
+  if(isOfficeEmployee(String(saved.employeeName??''))||input.officeEmployees?.has(employeeKey(saved.employeeCode)))continue;
+  const matches=input.codes.get(customerCodeKey(String(saved.customerCode??'')))||[];
+  if(matches.length!==1||matches[0].id===row.parentId)continue;
+  const customer=matches[0];
+  if(!input.visibleIds.has(row.id)||row.data._teamReadOnly||!input.visibleIds.has(customer.id)||!input.customerInRegion(customer))continue;
+  if(await sha256(canonicalQuoteFields(row.data))!==saved.appliedHash)continue;
+  const label=String(customer.data?.name||''),items=Array.isArray(row.data.items)?row.data.items.length:0;
+  out.push({key:saved.key,code:String(saved.code??row.data.number??''),rows:[],date:String(row.data.date??''),customerCode:String(saved.customerCode??''),customerName:String(saved.customerName??''),
+   employeeCode:String(saved.employeeCode??''),employeeName:String(saved.employeeName??''),lineCount:items,totalCents:Math.round(Number(row.data.total)*100)||0,status:'update',reason:ERP_QUOTE_REASONS.movedSaved,
+   recordId:row.id,version:row.version,customerId:customer.id,customerLabel:label,repId:row.assignedTo||'',repName:input.eligible.get(row.assignedTo||'')?.name||'',branch:customer.branch,totalsDiffer:false,movedFrom:row.parentId||'',
+   before:{...fieldsOf(row.data),repId:row.assignedTo,customerId:row.parentId},
+   data:{...row.data,_erp:{...saved,movedAt:input.now,movedBy:input.importer.id,movedByName:input.importer.name,movedFrom:row.parentId,movedImportId:input.importId}}});
  }
  return out;
 }

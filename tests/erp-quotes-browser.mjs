@@ -260,6 +260,10 @@ try {
   // English, on a phone.
   const shortFile = {name: 'ReportsQuoteD_synthetic.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer: erpShortQuotesXlsx(shortQuotation({code: 'Qut-2100', customerCode: '101', empCode: '7001', empName: 'أحمد المندوب', lines: [{name: 'قالب مختصر', qty: 2, price: 1000, discount: 100}]}))};
+  // An ERP customers import moved code 102 to another customer (2026-12-20): the quote saved under the old one is to move, and the
+  // preview says so in its hint.
+  await app.db.prepare("UPDATE crm_records SET data=json_set(data,'$.code','') WHERE id='c102'").run();
+  await customer('moved102', {name: 'مصنع يحمل الكود الآن', code: '102'});
   for (const english of [false, true]) {
     const label = english ? 'en' : 'ar';
     const page = await open('owner', {viewport: PHONE, english});
@@ -275,6 +279,8 @@ try {
     check((await tiles(d))[0], english ? ['To add', '1'] : ['ستُضاف', '1'], 'one quotation to add (' + label + ')');
     const hint = await d.locator('.erp-quotes-counts + .erp-import-hint').innerText();
     ok(english ? hint.includes('This is the short quotations report') && hint.includes('VAT is 15%') : hint.includes('هذا التقرير المختصر لعروض الأسعار') && hint.includes('فتُحسب الضريبة 15٪'), 'the hint of the short report (' + label + ')');
+    ok(english ? /\b[1-9]\d* saved quotations will move to the customer that holds their ERP code now/.test(hint) : /سيُنقل [1-9]\d* عرضًا محفوظًا إلى العميل الذي يحمل كود ERP الخاص به الآن/.test(hint), 'the hint of the quotes to move (' + label + ')');
+    ok((await d.locator('.erp-import-table tbody tr', {hasText: 'Qut-2002'}).innerText()).includes(english ? 'it will move there' : 'سيُنقل العرض إليه'), 'the quote to move, with its reason (' + label + ')');
     if (english) ok(!/[؀-ۿ]/.test(hint), 'English: no Arabic in the hint');
     ok(await noSideways(page), 'the short report\'s preview fits a phone (' + label + ')');
     await shot(page, '12-short-report-phone-' + label);

@@ -229,7 +229,7 @@ try {
   const mapB = await identity('owner', {...mapBody('dupB', 1), revision: p10.sharedCodes.revision});
   eq(mapB.status, 200, 'the mapping changed later from the same place');
   const p11 = (await preview8('owner')).json();
-  eq(p11.quotations.find(q => q.code === 'Qut-1004').reason, 'تغيّر عميل العرض في ERP؛ لن يُنقل العرض المحفوظ إلى عميل آخر تلقائيًا', 'the imported quote is not moved to the other customer');
+  eq([p11.quotations.find(q => q.code === 'Qut-1004').status, p11.quotations.find(q => q.code === 'Qut-1004').reason], ['update', 'كود ERP لعميل هذا العرض صار لعميل آخر في الـCRM؛ سيُنقل العرض إليه'], 'the imported quote moves to the customer now chosen (2026-12-20)');
   eq(p11.sharedCodes.codes.map(c => [c.mappedCustomerId, c.mappingVersion]), [['dupB', 2]], 'the new choice');
   eq(await count("SELECT COUNT(*) n FROM crm_audit WHERE action='ربط كود عميل ERP'"), 2, 'each change audited');
 
@@ -297,6 +297,26 @@ try {
   eq([kept1002.version, kept1002.data.items[1].quantity, kept1002.data.taxRate, kept1002.data.discount, kept1002.data.validUntil, kept1002.data.terms, kept1002.data.items[0].description, kept1002.data._erp.report, kept1002.data._erp.importedAt],
     [full1002.version + 1, 5, full1002.data.taxRate, full1002.data.discount, full1002.data.validUntil, full1002.data.terms, full1002.data.items[0].description, undefined, full1002.data._erp.importedAt], 'the saved VAT rate, discount, validity, terms and description kept');
   eq([kept1002.data.subtotal, kept1002.data.tax, kept1002.data.total], [19252.5, 2797.88, 21450.38], 'its figures worked from the new lines (net 18,652.50 after the kept discount, VAT 15%)');
+  // 10. A saved quote whose ERP code points to another customer now (an ERP customers import moved the code; the owner, 2026-12-20,
+  // «انقلهم»): moved there by any import, even of a file that does not hold it, with nothing else changed; one «تعديل» line says so.
+  const before1002 = await record('Qut-1002');
+  await app.db.prepare("UPDATE crm_records SET data=json_set(data,'$.code','') WHERE id='c102'").run();
+  await customer('new102', {name: 'مصنع الكود الجديد', code: '102'});
+  const otherRows = shortQuotation({code: 'Qut-1300', customerCode: '101', empCode: '7001', empName: 'أحمد المندوب', lines: [{name: 'قالب', qty: 1, price: 500}]});
+  const pm = (await shortPost(otherRows)).json();
+  const moving = pm.quotations.find(q => q.code === 'Qut-1002');
+  eq([pm.summary.movedCount, pm.summary.quotations, moving.status, moving.reason], [1, 1, 'update', 'عرض محفوظ من ملف سابق، وكود ERP لعميله صار لعميل آخر في الـCRM؛ سيُنقل العرض إليه'], 'the preview lists the move of a quote this file does not hold');
+  eq(await record('Qut-1002').then(r => r.parent_id), 'c102', 'the preview moved nothing');
+  const moveCommit = await post('owner', {action: 'commit', fileName: 'ReportsQuoteD_synthetic.xlsx', base64: erpShortQuotesXlsx(otherRows).toString('base64'), ...choices, previewToken: pm.previewToken, requestId: crypto.randomUUID()});
+  eq([moveCommit.status, moveCommit.json().addedCount, moveCommit.json().updatedCount], [200, 1, 1], 'imported: one added, one moved');
+  const after1002 = await record('Qut-1002');
+  eq([after1002.parent_id, after1002.version, after1002.assigned_to, after1002.data.total, after1002.data._erp.movedFrom, after1002.data._erp.appliedHash], ['new102', before1002.version + 1, before1002.assigned_to, before1002.data.total, 'c102', before1002.data._erp.appliedHash], 'under the customer that holds its code now, nothing else changed');
+  const moveLine = await app.db.prepare("SELECT detail FROM crm_audit WHERE record_id=? AND action='تعديل' ORDER BY created_at DESC LIMIT 1").bind(after1002.id).first();
+  ok(moveLine.detail.endsWith('، ونُقل إلى العميل الذي يحمل كود ERP الآن'), 'its «تعديل» history line says it moved');
+  const moveImport = JSON.parse((await app.db.prepare("SELECT detail FROM crm_audit WHERE action='استيراد عروض أسعار ERP' ORDER BY created_at DESC LIMIT 1").first()).detail);
+  eq([moveImport.changes.find(c => c.number === 'Qut-1002').before.customerId, moveImport.changes.find(c => c.number === 'Qut-1002').after.customerId], ['c102', 'new102'], 'the import line keeps the customer before and after');
+  const pAgain = (await shortPost(otherRows)).json();
+  eq([pAgain.summary.movedCount, pAgain.quotations.some(q => q.code === 'Qut-1002')], [undefined, false], 'the next preview: nothing more to move');
   console.log(`erp-quotes-http: ${checks} checks passed`);
 } catch (error) {
   console.error(app.log().slice(-3000));

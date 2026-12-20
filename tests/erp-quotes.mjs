@@ -156,7 +156,11 @@ const resaved={...added.data,...C.schemas.quote.parse(structuredClone(added.data
 eq((await plan(base,[...records,{...saved(added),version:2,data:resaved}]))[0].status,'unchanged','saved from the form without a change: still the import\'s');
 eq(C.schemas.quote.parse(added.data).items[0].code,'10010001','the quote schema keeps an item\'s ERP code');
 const moved=fileOf(quotation({code:'Qut-1',customerCode:'102',lines:[{name:'قالب',qty:1,price:1000}]}));
-eq((await plan(moved,stored))[0].reason,Q.ERP_QUOTE_REASONS.customerChanged,'the customer changed in ERP: not moved');
+// The quotation's customer changed in ERP (the owner, 2026-12-20, «انقلهم»): the saved quote moves to the customer its code points to,
+// unless it was edited by hand.
+const movedPlan=(await plan(moved,stored))[0];
+eq([movedPlan.status,movedPlan.reason,movedPlan.customerId,movedPlan.movedFrom,movedPlan.before.customerId,movedPlan.recordId,movedPlan.data._erp.customerCode],['update',Q.ERP_QUOTE_REASONS.moved,'c2','c1','c1',added.recordId,'102'],'the customer changed in ERP: the saved quote moves to it');
+eq((await plan(moved,[...records,{...saved(added),version:2,data:{...added.data,status:'accepted'}}]))[0].status,'edited','edited by hand: not moved');
 eq((await plan(base,[...records,{id:'crm-q',kind:'quote',parentId:'opp',assignedTo:'rep',branch:'الرئيسي',version:1,createdAt:'',updatedAt:'',data:{number:'qut-1',status:'draft'}}]))[0].reason,Q.ERP_QUOTE_REASONS.numberTaken,'a CRM quote with the same number is never replaced');
 eq((await plan(base,stored,{visibleIds:new Set(records.map(r=>r.id))}))[0].reason,Q.ERP_QUOTE_REASONS.recordOutside,'an imported quote outside the importer\'s scope is not touched');
 const remapped=(await plan(base,stored,{employeeReps:new Map([['7001','rep2']]),eligible:new Map([['rep',rep],['rep2',{...rep,id:'rep2',name:'مندوب آخر'}]])}))[0];
@@ -175,7 +179,8 @@ eq((await plan(sharedFile,records,{codes:I.uniqueCustomerCodes(records,[{codeKey
 eq([...I.customerCodeCandidates(records).get('201')].map(r=>r.id),['dupA','dupB'],'the candidates of the code: exactly the customers that carry it');
 const importedShared={...saved(mappedPlan),version:1};
 eq((await plan(sharedFile,[...records,importedShared],{codes:I.uniqueCustomerCodes(records,[{codeKey:'201',customerId:'dupB',version:1}])}))[0].status,'unchanged','imported, then the same file again: unchanged');
-eq((await plan(sharedFile,[...records,importedShared],{codes:I.uniqueCustomerCodes(records,[{codeKey:'201',customerId:'dupA',version:2}])}))[0].reason,Q.ERP_QUOTE_REASONS.customerChanged,'the mapping changed later: the imported quote is not moved to the other customer');
+const remappedShared=(await plan(sharedFile,[...records,importedShared],{codes:I.uniqueCustomerCodes(records,[{codeKey:'201',customerId:'dupA',version:2}])}))[0];
+eq([remappedShared.status,remappedShared.reason,remappedShared.customerId,remappedShared.movedFrom],['update',Q.ERP_QUOTE_REASONS.moved,'dupA','dupB'],'the mapping changed later: the imported quote moves to the customer now chosen');
 // «مبيعات مكتب»: excluded before anything else (no customer, no mapping, a quotation the reader refused: still only excluded).
 const officeFile=fileOf(quotation({code:'Qut-41',customerCode:'999',empCode:'7999',empName:'مبيعات مكتب',lines:[{name:'قالب',qty:1,price:1000}]}),
  quotation({code:'Qut-42',customerCode:'201',empCode:'7999',empName:' مبيعات  المكتب ',lines:[{name:'قالب',qty:1,price:1000}]}),
@@ -248,4 +253,28 @@ const bigDiscount=(await plan(fileOf(quotation({code:'Qut-622',customerCode:'101
 eq((await plan(shortFile(shortQuotation({code:'Qut-622',date:'2026/11/03',lines:[{name:'قالب',qty:1,price:100}]})),[...records,asSaved(bigDiscount)]))[0].reason,'خصم العرض المحفوظ من تقرير عروض الأسعار الكامل أكبر من صافي بنوده في هذا الملف','the saved document discount larger than the new lines\' net: refused with the reason');
 eq((await plan(shortFile(shortQuotation({code:'Qut-620',date:'2026/11/03',lines:[sameLines[0]]})),[...records,{...asSaved(fullNew),version:2,data:{...fullNew.data,status:'accepted'}}]))[0].status,'edited','a quote edited by hand is left as it is, whichever report comes');
 eq((await plan(shortFile(shortQuotation({code:'Qut-623',customerCode:'999',lines:[{name:'قالب',qty:1,price:10}]}),shortQuotation({code:'Qut-624',empName:'مبيعات مكتب',lines:[{name:'قالب',qty:1,price:10}]})),records)).map(p=>p.status),['refused','excluded'],'a customer not in the CRM and «مبيعات مكتب»: as for the full report');
+// ---- Saved quotes moved by their ERP code (the owner, 2026-12-20: «انقلهم») -------------------------------------------------------
+// After an ERP customers import a code may point to another customer: a quote an earlier file saved moves there even when this file does
+// not hold it, with nothing else changed; never when edited by hand, when no customer or several carry the code, outside the importer's
+// reach, or for «مبيعات مكتب».
+const recoded=records.map(r=>r.id==='c1'?{...r,data:{...r.data,code:''}}:r.id==='c2'?{...r,data:{...r.data,code:'101'}}:r);
+const otherFile=fileOf(quotation({code:'Qut-77',customerCode:'101',lines:[{name:'قالب',qty:1,price:500}]}));
+const movePlan=async(rows,extra={})=>(await plan(otherFile,rows,{codes:I.uniqueCustomerCodes(rows),...extra})).filter(p=>p.code==='Qut-1');
+const savedMove=(await movePlan([...recoded,saved(added)]))[0];
+eq([savedMove.status,savedMove.reason,savedMove.customerId,savedMove.movedFrom,savedMove.rows,savedMove.recordId,savedMove.version,savedMove.repId,savedMove.branch,savedMove.before.customerId],
+ ['update',Q.ERP_QUOTE_REASONS.movedSaved,'c2','c1',[],added.recordId,1,'rep','الرئيسي','c1'],'a quote an earlier file saved, not in this file: moved to the customer its code points to now');
+eq(Q.canonicalQuoteFields(savedMove.data),Q.canonicalQuoteFields(added.data),'its quote fields unchanged');
+eq([savedMove.data._erp.appliedHash,savedMove.data._erp.sourceHash,savedMove.data._erp.movedFrom,savedMove.data._erp.movedBy,savedMove.data._erp.importedAt,savedMove.data.performedBy],[added.data._erp.appliedHash,added.data._erp.sourceHash,'c1','owner',added.data._erp.importedAt,'rep'],'its marker kept, noting the move');
+eq((await plan(otherFile,[...recoded,saved(added)],{codes:I.uniqueCustomerCodes(recoded)})).map(p=>p.code),['Qut-77','Qut-1'],'listed after the file\'s quotations');
+eq(await movePlan([...records,saved(added)]),[],'its code still points to its customer: nothing');
+eq(await movePlan([...recoded,{...saved(added),version:2,data:{...added.data,status:'accepted'}}]),[],'edited by hand: not moved');
+const twoHolders=recoded.map(r=>r.id==='dupA'?{...r,data:{...r.data,code:'101'}}:r);
+eq(await movePlan([...twoHolders,saved(added)]),[],'a code two customers carry: not moved');
+eq(await movePlan([...recoded.map(r=>r.id==='c2'?{...r,data:{...r.data,code:'102'}}:r),saved(added)]),[],'a code no customer carries: not moved');
+eq(await movePlan([...recoded,saved(added)],{visibleIds:new Set(recoded.map(r=>r.id))}),[],'the quote outside the importer\'s reach: not moved');
+eq(await movePlan([...recoded,saved(added)],{customerInRegion:c=>c.id!=='c2'}),[],'the new customer outside the importer\'s region: not moved');
+eq(await movePlan([...recoded,saved(added)],{officeEmployees:new Set(['7001'])}),[],'an employee marked «مبيعات مكتب»: not moved');
+eq(await movePlan([...recoded,{...saved(added),data:{...added.data,_erp:{...added.data._erp,employeeName:'مبيعات مكتب'}}}]),[],'«مبيعات مكتب» by name: not moved');
+const inFileMove=(await plan(base,[...recoded,saved(added)],{codes:I.uniqueCustomerCodes(recoded)})).find(p=>p.code==='Qut-1');
+eq([inFileMove.status,inFileMove.reason,inFileMove.customerId,inFileMove.movedFrom],['update',Q.ERP_QUOTE_REASONS.moved,'c2','c1'],'in the file, the same quote moves with the file\'s content');
 console.log(`erp-quotes: ${checks} checks passed`);

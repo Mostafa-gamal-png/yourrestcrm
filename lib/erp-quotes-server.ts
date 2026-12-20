@@ -138,7 +138,7 @@ async function prepare(c:Context,input:Input,bytes:Uint8Array){
  const count=(status:string)=>plan.filter(p=>p.status===status).length;
  // The marks this import saves: chosen here or suggested by name, for an employee of the file.
  const newOffice=[...office].filter(([id,source])=>source!=='saved'&&fileEmployees.has(id)).map(([id])=>({employeeId:id,employeeName:file.quotations.find(q=>employeeKey(q.employeeCode)===id)?.employeeName||''}));
- const summary={...(newOffice.length?{officeMarks:newOffice.length}:{}),quotations:plan.length,lines:file.quotations.reduce((s,q)=>s+q.lines.length,0),newCount:count('new'),updateCount:count('update'),unchangedCount:count('unchanged'),editedCount:count('edited'),excludedCount:count('excluded'),refusedCount:count('refused')+file.problems.length,rowProblems:file.problems.length,deletedRows:file.deletedRows,totalsDiffer:plan.filter(p=>p.status!=='refused'&&p.totalsDiffer).length,report:file.report,...(file.report==='short'?{shortReportVat:ERP_SHORT_REPORT_VAT}:{})};
+ const summary={...(newOffice.length?{officeMarks:newOffice.length}:{}),quotations:file.quotations.length,lines:file.quotations.reduce((s,q)=>s+q.lines.length,0),newCount:count('new'),updateCount:count('update'),unchangedCount:count('unchanged'),editedCount:count('edited'),excludedCount:count('excluded'),refusedCount:count('refused')+file.problems.length,rowProblems:file.problems.length,deletedRows:file.deletedRows,totalsDiffer:plan.filter(p=>p.status!=='refused'&&p.totalsDiffer).length,report:file.report,...(plan.some(p=>p.status==='update'&&p.movedFrom)?{movedCount:plan.filter(p=>p.status==='update'&&p.movedFrom).length}:{}),...(file.report==='short'?{shortReportVat:ERP_SHORT_REPORT_VAT}:{})};
  const reps=new Map<string,Member>();for(const p of plan)if(['new','update'].includes(p.status)){const rep=allowed.get(p.repId);if(rep)reps.set(rep.id,rep);}
  const newMappings=[...employeeReps].filter(([id])=>['selected','name'].includes(sources.get(id)||'')&&used.has(id)&&allowed.has(employeeReps.get(id)!)).map(([employeeId,repId])=>({employeeId,repId}));
  const snapshotHash=await sha256(JSON.stringify({me:snapshot(c.me),members:members.map(snapshot).sort(),nameRoster,plan:plan.map(p=>[p.key,p.status,p.recordId,p.version,p.customerId,p.repId,p.branch]),newMappings,newOffice,office:saved.office.raw}));
@@ -168,7 +168,7 @@ function sharedCodes(c:Context,file:ErpQuotesFile,plan:ErpQuotePlanEntry[]){
 }
 function previewEntry(p:ErpQuotePlanEntry){return {key:p.key,code:p.code,rows:p.rows,date:p.date,customerCode:p.customerCode,customerCodeKey:customerCodeKey(p.customerCode),customerName:p.customerLabel||p.customerName,lineCount:p.lineCount,totalCents:p.totalCents,status:p.status,reason:p.reason,employeeCode:p.employeeCode,employeeName:p.employeeName,repName:p.repName,totalsDiffer:p.totalsDiffer,recordId:['new','refused','excluded'].includes(p.status)?'':p.recordId};}
 const money=(value:unknown)=>new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(value)||0);
-const changeLine=(p:ErpQuotePlanEntry)=>{const before=p.before||{},after=p.data||{},items=(v:unknown)=>Array.isArray(v)?v.length:0;return `${p.code} • ${UPDATE_LABEL}: الإجمالي ${money(before.total)} ← ${money(after.total)} ر.س، البنود ${items(before.items)} ← ${items(after.items)}`;};
+const changeLine=(p:ErpQuotePlanEntry)=>{const before=p.before||{},after=p.data||{},items=(v:unknown)=>Array.isArray(v)?v.length:0;return `${p.code} • ${UPDATE_LABEL}: الإجمالي ${money(before.total)} ← ${money(after.total)} ر.س، البنود ${items(before.items)} ← ${items(after.items)}`+(p.movedFrom?'، ونُقل إلى العميل الذي يحمل كود ERP الآن':'');};
 
 /** Preview (nothing written) and import (one transaction). */
 export async function importErpQuotes(c:Context,body:unknown){
@@ -211,7 +211,7 @@ export async function importErpQuotes(c:Context,body:unknown){
  args.push(JSON.stringify(fresh.map(p=>p.recordId)));
  gate+=` AND NOT EXISTS(SELECT 1 FROM json_each(?) expected LEFT JOIN crm_records actual ON actual.id=json_extract(expected.value,'$[0]') AND actual.kind='customer' WHERE actual.id IS NULL OR actual.branch IS NOT json_extract(expected.value,'$[1]'))`;
  args.push(JSON.stringify([...new Map([...fresh,...updates].map(p=>[p.customerId,[p.customerId,p.branch]])).values()]));
- const detail={fileName:input.fileName,...result,quotations:s.quotations,lines:s.lines,changes:updates.map(p=>({recordId:p.recordId,number:p.code,before:p.before,after:Object.fromEntries(Object.keys(p.before||{}).map(k=>[k,k==='repId'?p.repId:p.data![k]]))}))};
+ const detail={fileName:input.fileName,...result,quotations:s.quotations,lines:s.lines,changes:updates.map(p=>({recordId:p.recordId,number:p.code,before:p.before,after:Object.fromEntries(Object.keys(p.before||{}).map(k=>[k,k==='repId'?p.repId:k==='customerId'?p.customerId:p.data![k]]))}))};
  const batch:D1PreparedStatement[]=[c.db.prepare('INSERT INTO crm_erp_imports(id,actor_id,fingerprint,file_name,result,created_at) SELECT ?,?,?,?,?,? WHERE '+gate).bind(id,c.me.id,fingerprint,input.fileName,JSON.stringify(result),now,...args)];
  const claimed='EXISTS(SELECT 1 FROM crm_erp_imports WHERE id=? AND actor_id=? AND fingerprint=?)',claimArgs=[id,c.me.id,fingerprint];
  for(const p of fresh){
@@ -219,7 +219,8 @@ export async function importErpQuotes(c:Context,body:unknown){
   batch.push(c.db.prepare('INSERT INTO crm_audit(id,record_id,actor,action,detail,created_at) SELECT ?,?,?,?,?,? WHERE '+claimed).bind(crypto.randomUUID(),p.recordId,c.me.name,'إضافة',p.code+' • '+ADD_LABEL,now,...claimArgs));
  }
  for(const p of updates){
-  batch.push(c.db.prepare('UPDATE crm_records SET data=?,assigned_to=?,branch=?,updated_at=?,version=version+1,mutation_id=? WHERE id=? AND version=? AND parent_id=? AND '+claimed).bind(JSON.stringify(p.data),p.repId,p.branch,now,id,p.recordId,p.version,p.customerId,...claimArgs));
+  // A move (p.movedFrom) puts the quote under the customer its ERP code points to now; otherwise its customer stays.
+  batch.push(c.db.prepare('UPDATE crm_records SET parent_id=?,data=?,assigned_to=?,branch=?,updated_at=?,version=version+1,mutation_id=? WHERE id=? AND version=? AND parent_id=? AND '+claimed).bind(p.customerId,JSON.stringify(p.data),p.repId,p.branch,now,id,p.recordId,p.version,p.movedFrom||p.customerId,...claimArgs));
   batch.push(c.db.prepare('INSERT INTO crm_audit(id,record_id,actor,action,detail,created_at) SELECT ?,?,?,?,?,? WHERE '+claimed).bind(crypto.randomUUID(),p.recordId,c.me.name,'تعديل',changeLine(p),now,...claimArgs));
  }
  for(const m of prepared.newMappings)batch.push(c.db.prepare('INSERT INTO crm_erp_employee_mappings(employee_id,rep_id,updated_by,updated_at) SELECT ?,?,?,? WHERE '+claimed+' ON CONFLICT(employee_id) DO NOTHING').bind(m.employeeId,m.repId,c.me.id,now,...claimArgs));
