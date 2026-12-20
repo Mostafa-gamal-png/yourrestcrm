@@ -356,6 +356,8 @@ export const ERP_QUOTE_REASONS={
  moved:'كود ERP لعميل هذا العرض صار لعميل آخر في الـCRM؛ سيُنقل العرض إليه',
  /** The same for a quote an earlier file saved, which this file does not hold: moved by its saved ERP customer code alone. */
  movedSaved:'عرض محفوظ من ملف سابق، وكود ERP لعميله صار لعميل آخر في الـCRM؛ سيُنقل العرض إليه',
+ /** Linked by hand to a record other than a customer (an opportunity): never moved by the import. */
+ linked:'رُبط في الـCRM بسجل غير العميل، تُرك كما هو',
  /** «مبيعات مكتب» (the ERP sales import's words, lib/erp-sales-server.ts): another company's quotations, never written nor mapped. */
  office:'مبيعات مكتب: عروض شركة أخرى مستبعدة تلقائيًا',
  /** An employee marked «مبيعات مكتب (مستبعد)» (lib/erp-office-employees.ts): excluded the same way; a quotation imported earlier stays. */
@@ -388,7 +390,7 @@ const fieldsOf=(data:Record<string,unknown>)=>Object.fromEntries(QUOTE_FIELDS.ma
  *  excludes them by the employee's name: before anything else, so it never needs a customer or a mapping) or refused with its reason; with
  *  the record it makes. */
 export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]>{
- const byKey=new Map<string,Row>(),byNumber=new Map<string,Row>();
+ const byKey=new Map<string,Row>(),byNumber=new Map<string,Row>(),byId=new Map(input.records.map(row=>[row.id,row]));
  for(const row of input.records){if(row.kind!=='quote')continue;const marker=row.data?._erp;if(marker&&typeof marker.key==='string')byKey.set(marker.key,row);else if(row.data?.number)byNumber.set(erpQuoteKey(row.data.number),row);}
  const out:ErpQuotePlanEntry[]=[];
  for(const q of input.file.quotations){
@@ -427,8 +429,11 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
   const prior=existing.data._erp as ErpQuoteMarker;
   // Edited by hand after the import (its quote fields are no longer what the import wrote): left as it is, whatever the file says.
   if(await sha256(canonicalQuoteFields(existing.data))!==prior.appliedHash){entry.status='edited';entry.reason=ERP_QUOTE_REASONS.edited;continue;}
-  // Its ERP code points to another customer now: moved there (the owner, 2026-12-20), with whatever else the file changes.
-  const movedFrom=existing.parentId!==customer.id?existing.parentId||'':'';
+  // Its ERP code points to another customer now: moved there (the owner, 2026-12-20), with whatever else the file changes; unless someone
+  // linked it by hand to another record (an opportunity), which is left as it is.
+  const parentDiffers=existing.parentId!==customer.id;
+  if(parentDiffers&&byId.get(existing.parentId||'')?.kind!=='customer'){entry.status='edited';entry.reason=ERP_QUOTE_REASONS.linked;continue;}
+  const movedFrom=parentDiffers?existing.parentId||'':'';
   // Over a quote the full report saved, the short report's content hash is not the full one's: the quote as it stays decides.
   if(!movedFrom&&(prior.sourceHash===sourceHash||!!keep)&&prior.appliedHash===appliedHash&&existing.assignedTo===rep.id&&existing.data.performedBy===rep.id&&existing.branch===customer.branch){entry.status='unchanged';entry.reason=ERP_QUOTE_REASONS.unchanged;continue;}
   entry.status='update';entry.reason=movedFrom?ERP_QUOTE_REASONS.moved:ERP_QUOTE_REASONS.update;entry.before={...fieldsOf(existing.data),repId:existing.assignedTo,...(movedFrom?{customerId:movedFrom}:{})};
@@ -437,7 +442,8 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
  }
  // The quotes earlier files saved that this file does not hold, whose ERP customer code points to another customer now: moved there with
  // nothing else changed (their quote fields, representative and marker kept, the marker noting who moved them and when). Left alone: a
- // quote edited by hand, a code no customer or several customers carry, a quote or customer outside the importer's reach, «مبيعات مكتب».
+ // quote edited by hand or linked by hand to another record, a code no customer or several customers carry, a quote, customer or
+ // representative outside the importer's reach, «مبيعات مكتب».
  const inFile=new Set(input.file.quotations.map(q=>q.key));
  for(const row of input.records){
   if(row.kind!=='quote'||!row.data?._erp||typeof row.data._erp!=='object')continue;
@@ -445,14 +451,16 @@ export async function planErpQuotes(input:PlanInput):Promise<ErpQuotePlanEntry[]
   if(saved.source!=='erp'||typeof saved.key!=='string'||inFile.has(saved.key))continue;
   if(isOfficeEmployee(String(saved.employeeName??''))||input.officeEmployees?.has(employeeKey(saved.employeeCode)))continue;
   const matches=input.codes.get(customerCodeKey(String(saved.customerCode??'')))||[];
-  if(matches.length!==1||matches[0].id===row.parentId)continue;
+  if(matches.length!==1||matches[0].id===row.parentId||byId.get(row.parentId||'')?.kind!=='customer')continue;
   const customer=matches[0];
   if(!input.visibleIds.has(row.id)||row.data._teamReadOnly||!input.visibleIds.has(customer.id)||!input.customerInRegion(customer))continue;
+  // Its representative stays; one the importer may no longer assign (left, or outside the team) is not moved, as the file's would be refused.
+  if(!input.eligible.has(row.assignedTo))continue;
   if(await sha256(canonicalQuoteFields(row.data))!==saved.appliedHash)continue;
   const label=String(customer.data?.name||''),items=Array.isArray(row.data.items)?row.data.items.length:0;
   out.push({key:saved.key,code:String(saved.code??row.data.number??''),rows:[],date:String(row.data.date??''),customerCode:String(saved.customerCode??''),customerName:String(saved.customerName??''),
    employeeCode:String(saved.employeeCode??''),employeeName:String(saved.employeeName??''),lineCount:items,totalCents:Math.round(Number(row.data.total)*100)||0,status:'update',reason:ERP_QUOTE_REASONS.movedSaved,
-   recordId:row.id,version:row.version,customerId:customer.id,customerLabel:label,repId:row.assignedTo||'',repName:input.eligible.get(row.assignedTo||'')?.name||'',branch:customer.branch,totalsDiffer:false,movedFrom:row.parentId||'',
+   recordId:row.id,version:row.version,customerId:customer.id,customerLabel:label,repId:row.assignedTo,repName:input.eligible.get(row.assignedTo)!.name,branch:customer.branch,totalsDiffer:false,movedFrom:row.parentId||'',
    before:{...fieldsOf(row.data),repId:row.assignedTo,customerId:row.parentId},
    data:{...row.data,_erp:{...saved,movedAt:input.now,movedBy:input.importer.id,movedByName:input.importer.name,movedFrom:row.parentId,movedImportId:input.importId}}});
  }

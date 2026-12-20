@@ -55,6 +55,7 @@ const english: Record<string, string> = {
   'العرض محفوظ لمندوب خارج نطاق فريقك؛ لن يُعدَّل': 'The quotation is saved for a rep outside your team; it will not be changed.',
   'كود ERP لعميل هذا العرض صار لعميل آخر في الـCRM؛ سيُنقل العرض إليه': 'Its customer\'s ERP code now belongs to another CRM customer; the quotation will move there.',
   'عرض محفوظ من ملف سابق، وكود ERP لعميله صار لعميل آخر في الـCRM؛ سيُنقل العرض إليه': 'A quotation saved from an earlier file whose customer\'s ERP code now belongs to another CRM customer; it will move there.',
+  'رُبط في الـCRM بسجل غير العميل، تُرك كما هو': 'Linked in the CRM to a record other than the customer; left as it is.',
   'سطر بلا رقم عرض (Code)': 'A line without a quotation number (Code).',
   'ربط هذا الموظف محفوظ من استيراد مبيعات ERP؛ يُعدَّل من شاشة استيراد المبيعات': 'This employee\'s mapping was saved by the ERP sales import; change it there.',
   'انتهت المعاينة أو تغيّرت البيانات أو الصلاحيات منذ عرضها؛ اعرض الملف مرة أخرى': 'The preview expired, or the data or permissions changed since. Preview the file again.',

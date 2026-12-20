@@ -277,4 +277,14 @@ eq(await movePlan([...recoded,saved(added)],{officeEmployees:new Set(['7001'])})
 eq(await movePlan([...recoded,{...saved(added),data:{...added.data,_erp:{...added.data._erp,employeeName:'مبيعات مكتب'}}}]),[],'«مبيعات مكتب» by name: not moved');
 const inFileMove=(await plan(base,[...recoded,saved(added)],{codes:I.uniqueCustomerCodes(recoded)})).find(p=>p.code==='Qut-1');
 eq([inFileMove.status,inFileMove.reason,inFileMove.customerId,inFileMove.movedFrom],['update',Q.ERP_QUOTE_REASONS.moved,'c2','c1'],'in the file, the same quote moves with the file\'s content');
+// Linked by hand to an opportunity (a record that is not a customer): never moved, in the file or out of it.
+const opportunity={id:'opp1',kind:'opportunity',parentId:'c1',assignedTo:'rep',branch:'الرئيسي',version:1,createdAt:'',updatedAt:'',data:{title:'فرصة'}};
+const underOpportunity={...saved(added),parentId:'opp1'};
+eq(await movePlan([...recoded,opportunity,underOpportunity]),[],'a saved quote linked by hand to an opportunity: not moved');
+const linkedInFile=(await plan(base,[...recoded,opportunity,underOpportunity],{codes:I.uniqueCustomerCodes(recoded)})).find(p=>p.code==='Qut-1');
+eq([linkedInFile.status,linkedInFile.reason,linkedInFile.movedFrom],['edited',Q.ERP_QUOTE_REASONS.linked,undefined],'in the file, a quote linked by hand to an opportunity is left as it is');
+eq(await movePlan([...recoded,{...saved(added),parentId:null}]),[],'a saved quote with no parent: not moved');
+// Its representative stays; one the importer may no longer assign is not moved.
+eq(await movePlan([...recoded,{...saved(added),assignedTo:'gone'}]),[],'a saved quote of a representative the importer may not assign: not moved');
+eq(await movePlan([...recoded,saved(added)],{eligible:new Map()}),[],'no representative the importer may assign: nothing moved');
 console.log(`erp-quotes: ${checks} checks passed`);
