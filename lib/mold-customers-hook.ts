@@ -8,6 +8,12 @@ export function nudgeMoldCustomers(options:{soon?:boolean}={}){
  void import('./mold-customers-server').then(sync=>sync.nudgeMoldCustomers(options)).catch(()=>{});
  void import('./mold-salesmen-server').then(sync=>sync.nudgeMoldSalesmen(options)).catch(()=>{});
 }
+/** The molds the ERP invoiced, for the products application's dashboard (lib/mold-sales-summary-server.ts, 2026-12-20): its timer
+ *  started by the page everyone loads, and a check a few seconds after an ERP sales import is confirmed (soon). Loaded on first use and
+ *  never awaited: the import's answer never waits for it. */
+export function nudgeMoldSalesSummary(options:{soon?:boolean}={}){
+ void import('./mold-sales-summary-server').then(sync=>sync.nudgeMoldSalesSummary(options)).catch(()=>{});
+}
 export function wakeMoldRetries(){
  void import('./mold-requests-server').then(sending=>sending.keepMoldRetrying()).catch(()=>{});
 }

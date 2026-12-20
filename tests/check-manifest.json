@@ -467,6 +467,11 @@
       "reason": "requires independent build"
     },
     {
+      "file": "tests/mold-sales-summary-http.mjs",
+      "gate": "release-build",
+      "reason": "requires independent build"
+    },
+    {
       "file": "tests/mold-salesmen-http.mjs",
       "gate": "release-build",
       "reason": "requires independent build"

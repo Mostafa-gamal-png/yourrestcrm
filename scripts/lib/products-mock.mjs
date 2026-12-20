@@ -73,6 +73,14 @@
 // No real account, network or secret is used.
 // (2026-11-12: the `salesmen` route of yourrest-products#54 only with the option {salesmen: true} or setSalesmen(true); without it, 400
 // invalid_payload fields ['route'] as the products application before that release answers.)
+// (2026-12-20: the `sales-summary` route of yourrest-products#89 only with the option {salesSummary: true} or setSalesSummary(true);
+// without it, 400 invalid_payload fields ['route'] as the products application before that release answers. Its checks are the PHP's,
+// yr_mreq_crm_sales_summary in application/private/mold-requests.php of that release, field for field: a body up to 1 MB; from and to
+// days of 2000-2100 that exist, from <= to and at most 3700 days (else both named); days a list of at most 8000; each day an object
+// (else days.<i>) with a date inside the period, a kind moving or fixed, a quantity a JSON number under 1e9 (kept to 6 decimals) and
+// amountHalalas a whole number up to 9e15 (each wrong field days.<i>.<field>); a day and kind twice is days.<i>; the fields of a refusal
+// unique and at most 50, and nothing stored. Then everything stored from `from` to `to` is replaced by what came, in one step; the answer
+// {from, to, received, removed, stored}. salesSummary() lists what is stored and its covered period.)
 // (2026-11-19: the `orders` route, read-only, only with the option {orders: true} or setOrders(true); without it, 404 unknown_route as the
 // products application before its release answers. Body {} or {"cursor": <next>}; answer {"requests": [...], "next": null | "<cursor>"},
 // newest requestedAt first, ordersPageSize a page (500 as production; setOrdersPageSize for the tests), a cursor it did not give 400
@@ -247,12 +255,12 @@ const same = (row, p) => COLUMNS.every(column => { const a = row[column] ?? null
  * @param {{secret?: string, now?: () => number, quotePo?: boolean, requestRefs?: boolean}} options quotePo: start as the application after its
  *  update of 2026-11-03; requestRefs: start as the application of the new numbering (the second message of 2026-11-05)
  */
-export async function startProductsMock({secret = 'mock-shared-secret-for-tests-0123456789abcdef', now = () => Date.now(), quotePo = false, requestRefs = false, freeCustomers = false, nov10 = false, signedFlag = false, salesmen = false, orders = false, approvalNote = false} = {}) {
+export async function startProductsMock({secret = 'mock-shared-secret-for-tests-0123456789abcdef', now = () => Date.now(), quotePo = false, requestRefs = false, freeCustomers = false, nov10 = false, signedFlag = false, salesmen = false, orders = false, approvalNote = false, salesSummary = false} = {}) {
   const work = mkdtempSync(path.join(os.tmpdir(), 'yr-products-mock-'));
   const key = path.join(work, 'key.pem'), cert = path.join(work, 'cert.pem');
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], {stdio: 'ignore'});
   // deletedFileIds: every crmFileId whose file was deleted (design-file-delete, or removeFile), never taken again (crm_file_id_used).
-  const state = {secret, down: false, notConfigured: false, delayMs: 0, rows: new Map(), byOrder: new Map(), nextOrder: 92, calls: [], badSignatures: 0, customers: new Map(), nextFile: 501, answers: new Map(), deletedFileIds: new Set(), fileAnswers: [], signedFlag, lose: new Map(), quotePo, refs: requestRefs, byRef: new Map(), freeCustomers, nov10, salesmenRoute: salesmen, salesmen: new Map(), ordersRoute: orders, ordersPageSize: 500, ordersToken: randomUUID().replace(/-/g, ''), rawOrders: [], approvalNote};
+  const state = {secret, down: false, notConfigured: false, delayMs: 0, rows: new Map(), byOrder: new Map(), nextOrder: 92, calls: [], badSignatures: 0, customers: new Map(), nextFile: 501, answers: new Map(), deletedFileIds: new Set(), fileAnswers: [], signedFlag, lose: new Map(), quotePo, refs: requestRefs, byRef: new Map(), freeCustomers, nov10, salesmenRoute: salesmen, salesmen: new Map(), ordersRoute: orders, ordersPageSize: 500, ordersToken: randomUUID().replace(/-/g, ''), rawOrders: [], approvalNote, salesSummaryRoute: salesSummary, salesDays: new Map(), salesMeta: null};
   // This application's own reading of a request and of a file: before or after its update of 2026-11-03 (state.quotePo), and before or
   // after its new numbering (state.refs).
   const statusObject = row => statusObjectOf(row, state.quotePo, state.refs, state.freeCustomers, state.nov10), designEntry = file => designEntryOf(file, state.quotePo);
@@ -434,6 +442,44 @@ export async function startProductsMock({secret = 'mock-shared-secret-for-tests-
     return {status: 200, body: {received: entries.length, inserted, updated, deactivated: deactivatedIds.length, deactivatedIds, activeSalesmen: [...state.salesmen.values()].filter(entry => entry.active).length}};
   }
 
+  /** Route sales-summary (yourrest-products#89, yr_mreq_crm_sales_summary): see the note at the top. */
+  const salesDate = value => {
+    if (typeof value !== 'string' || !/^(20\d{2}|2100)-\d{2}-\d{2}$/.test(value)) return null;
+    const instant = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 10) === value ? value : null;
+  };
+  function salesSummaryRoute(body) {
+    const bad = [], from = salesDate(body.from), to = salesDate(body.to);
+    if (from === null) bad.push('from');
+    if (to === null) bad.push('to');
+    if (from !== null && to !== null) {
+      const span = Math.round(Math.abs(Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000);
+      if (from > to || span + 1 > 3700) bad.push('from', 'to');
+    }
+    let days = body.days;
+    if (!Array.isArray(days) || days.length > 8000) { bad.push('days'); days = []; }
+    const rows = new Map();
+    for (const [i, d] of days.entries()) {
+      if (!d || typeof d !== 'object') { bad.push('days.' + i); continue; }
+      const before = bad.length, date = salesDate(d.date);
+      if (date === null || (from !== null && date < from) || (to !== null && date > to)) bad.push('days.' + i + '.date');
+      if (!['moving', 'fixed'].includes(d.kind)) bad.push('days.' + i + '.kind');
+      const q = d.quantity, a = d.amountHalalas;
+      if (typeof q !== 'number' || !Number.isFinite(q) || Math.abs(q) >= 1e9) bad.push('days.' + i + '.quantity');
+      if (!Number.isInteger(a) || Math.abs(a) > 9000000000000000) bad.push('days.' + i + '.amountHalalas');
+      if (bad.length !== before) continue;
+      if (rows.has(date + '|' + d.kind)) { bad.push('days.' + i); continue; }
+      rows.set(date + '|' + d.kind, {date, kind: d.kind, quantity: (Math.sign(q) * Math.round(Math.abs(q) * 1e6) / 1e6).toFixed(6), amountHalalas: a});
+    }
+    if (bad.length) throw new ApiError('invalid_payload', 400, 'The sales summary is missing or invalid.', [...new Set(bad)].slice(0, 50));
+    let removed = 0;
+    for (const [key, row] of [...state.salesDays]) if (row.date >= from && row.date <= to) { state.salesDays.delete(key); removed++; }
+    for (const [key, row] of rows) state.salesDays.set(key, row);
+    const meta = state.salesMeta;
+    state.salesMeta = {coveredFrom: meta && meta.coveredFrom < from ? meta.coveredFrom : from, coveredTo: meta && meta.coveredTo > to ? meta.coveredTo : to, lastFrom: from, lastTo: to, lastRows: rows.size};
+    return {status: 200, body: {from, to, received: days.length, removed, stored: rows.size}};
+  }
+
   /** A change from the CRM during the approvals undoes the ones given (an edit, an attached or a deleted design file; since 2026-11-05 not
    *  a quotation's or PO's file). */
   const undoApprovals = row => { if (!row.approvals.legacy && APPROVAL_STEPS.some(step => row.approvals[step])) row.approvals = noApprovals(); };
@@ -558,11 +604,11 @@ export async function startProductsMock({secret = 'mock-shared-secret-for-tests-
       // The orders route exists only after its release (option orders, setOrders): before, 404 unknown_route.
       if (route === 'orders' && !state.ordersRoute) throw new ApiError('unknown_route', 404, 'Unknown route.');
       // The salesmen route exists only after its release (option salesmen, setSalesmen): before, it is an unknown route like any other.
-      if (!['requests', 'status', 'cancel', 'approval', 'pending', 'customers', 'design-files', 'design-file-delete', 'design-file', ...(state.salesmenRoute ? ['salesmen'] : []), ...(state.ordersRoute ? ['orders'] : [])].includes(route)) throw new ApiError('invalid_payload', 400, 'Unknown route.', ['route']);
+      if (!['requests', 'status', 'cancel', 'approval', 'pending', 'customers', 'design-files', 'design-file-delete', 'design-file', ...(state.salesmenRoute ? ['salesmen'] : []), ...(state.ordersRoute ? ['orders'] : []), ...(state.salesSummaryRoute ? ['sales-summary'] : [])].includes(route)) throw new ApiError('invalid_payload', 400, 'Unknown route.', ['route']);
       if (state.notConfigured) throw new ApiError('not_configured', 503, 'The integration secret is not configured.');
       const timestamp = String(req.headers['x-yr-timestamp'] || ''), signature = String(req.headers['x-yr-signature'] || '');
       if (!/^\d{10}$/.test(timestamp) || !/^[a-f0-9]{64}$/.test(signature)) throw new ApiError('invalid_signature', 401, 'Missing or malformed signature headers.');
-      if (raw.length > (route === 'customers' ? 2 * 1024 * 1024 : route === 'salesmen' ? 256 * 1024 : route === 'design-files' ? DESIGN_MAX + 8 * 1024 : 64 * 1024)) throw new ApiError('payload_too_large', 413, route === 'customers' ? 'The body is larger than 2 MB.' : route === 'salesmen' ? 'The body is larger than 256 KB.' : route === 'design-files' ? 'The file is larger than 25 MB.' : 'The body is larger than 64 KB.');
+      if (raw.length > (route === 'customers' ? 2 * 1024 * 1024 : route === 'sales-summary' ? 1024 * 1024 : route === 'salesmen' ? 256 * 1024 : route === 'design-files' ? DESIGN_MAX + 8 * 1024 : 64 * 1024)) throw new ApiError('payload_too_large', 413, route === 'customers' ? 'The body is larger than 2 MB.' : route === 'sales-summary' ? 'The body is larger than 1 MB.' : route === 'salesmen' ? 'The body is larger than 256 KB.' : route === 'design-files' ? 'The file is larger than 25 MB.' : 'The body is larger than 64 KB.');
       if (Math.abs(Math.floor(now() / 1000) - Number(timestamp)) > 300) throw new ApiError('stale_timestamp', 401, 'The timestamp is more than 300 seconds from the server clock.');
       const expected = createHmac('sha256', state.secret).update(timestamp + '\n' + req.method + '\n' + route + '\n' + createHash('sha256').update(raw).digest('hex')).digest('hex');
       if (!timingSafeEqual(Buffer.from(expected), Buffer.from(signature))) { state.badSignatures++; throw new ApiError('invalid_signature', 401, 'The signature does not match.'); }
@@ -586,7 +632,7 @@ export async function startProductsMock({secret = 'mock-shared-secret-for-tests-
         res.writeHead(200, {'Content-Type': file.type, 'Content-Length': String(file.bytes.length), 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(file.name.toWellFormed())});
         res.end(file.bytes); return;
       }
-      const result = route === 'requests' ? upsert(body) : route === 'status' ? status(body) : route === 'approval' ? approval(body) : route === 'pending' ? pending() : route === 'orders' ? ordersRoute(body) : route === 'customers' ? customers(body) : route === 'salesmen' ? salesmenRoute(body)
+      const result = route === 'requests' ? upsert(body) : route === 'status' ? status(body) : route === 'approval' ? approval(body) : route === 'pending' ? pending() : route === 'orders' ? ordersRoute(body) : route === 'customers' ? customers(body) : route === 'salesmen' ? salesmenRoute(body) : route === 'sales-summary' ? salesSummaryRoute(body)
         : route === 'design-file-delete' ? deleteDesign(body) : cancel(body);
       reply(result.status, result.body);
     } catch (error) {
@@ -729,6 +775,9 @@ export async function startProductsMock({secret = 'mock-shared-secret-for-tests-
     setFreeCustomers(on = true) { state.freeCustomers = !!on; },
     /** The application before (false) or after (true) its release of the salesmen route (yourrest-products#54), at once. */
     setSalesmen(on = true) { state.salesmenRoute = !!on; },
+    setSalesSummary(on = true) { state.salesSummaryRoute = !!on; },
+    /** What the sales-summary route holds: its days by date and kind (the quantity as stored, six decimals) and its covered period. */
+    salesSummary() { return {days: [...state.salesDays.values()].sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind)), meta: state.salesMeta}; },
     /** The application of today (false) or after its update of 2026-11-10 (true), at once. */
     setNov10(on = true) { state.nov10 = !!on; },
     /** The products application's #80 (2026-11-29): the approval's optional `note`, kept with the first approval, never answered. */

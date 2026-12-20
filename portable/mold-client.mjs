@@ -4,6 +4,7 @@
 // server and the import tool.
 import {createHash, createHmac} from 'node:crypto';
 import {MOLD_BODY_LIMIT, MOLD_CUSTOMERS_BODY_LIMIT, MOLD_SALESMEN_BODY_LIMIT, moldOrdersNext, moldSalesmenAnswer, MOLD_TIMEOUT_MS, MOLD_DESIGN_MAX_BYTES, MOLD_DESIGN_LINE_LIMIT, MOLD_DESIGN_TIMEOUT_MS, moldDesignContentType, moldDesignFileEntry, moldDispositionName, moldStatusObject, readMoldAnswer} from './mold-rules.mjs';
+import {MOLD_SALES_BODY_LIMIT, moldSalesSummaryAnswer} from './mold-sales-summary.mjs';
 
 /** X-YR-Signature: lower-case hex HMAC-SHA256 of "<timestamp>\n<METHOD>\n<route>\n<sha256-hex(body as sent)>" with the secret. */
 export function moldSignature(secret, timestamp, method, route, body) {
@@ -28,7 +29,7 @@ export function moldConfig(source) {
   return {ok: true, url: parsed.href, secret};
 }
 
-const routes = new Set(['requests', 'status', 'cancel', 'approval', 'pending', 'orders', 'customers', 'salesmen', 'design-files', 'design-file-delete', 'design-file']);
+const routes = new Set(['requests', 'status', 'cancel', 'approval', 'pending', 'orders', 'customers', 'salesmen', 'design-files', 'design-file-delete', 'design-file', 'sales-summary']);
 /** How long a call may take: 120 seconds for the routes that carry a file (its upload, its download), 10 for the others (the customers
  *  route passes its own 60). */
 export const moldRouteTimeout = route => ['design-files', 'design-file'].includes(route) ? MOLD_DESIGN_TIMEOUT_MS : MOLD_TIMEOUT_MS;
@@ -42,6 +43,8 @@ function wellFormed(route, json) {
   if (route === 'customers') return ['received', 'inserted', 'updated', 'deactivated', 'activeCustomers'].every(key => Number.isInteger(json[key]));
   // The salesmen route (2026-11-12): the five counts and deactivatedIds (lib/mold-salesmen-server.ts).
   if (route === 'salesmen') return !!moldSalesmenAnswer(json);
+  // The sales summary (2026-12-20): what the period replaced (lib/mold-sales-summary-server.ts).
+  if (route === 'sales-summary') return !!moldSalesSummaryAnswer(json);
   // An attached file answers with the file as production lists it and the request (its approvals undone).
   if (route === 'design-files') return typeof json.created === 'boolean' && !!moldDesignFileEntry(json.file) && !!moldStatusObject(json.request);
   // An approval of a request registered in the products application answers without a crmRequestId.
@@ -71,7 +74,7 @@ async function readCapped(response, limit) {
  * name from Content-Disposition, made safe to show).
  * @typedef {{kind: 'ok'|'locked'|'not_found'|'rejected'|'retry', code: string, fields: string[], http: number, reason?: string, json?: any, request?: any, file?: {bytes: Buffer, contentType: string, name: string}}} MoldCallAnswer
  * @param {{ok: true, url: string, secret: string} | {ok: false, reason: string}} config
- * @param {'requests'|'status'|'cancel'|'approval'|'pending'|'orders'|'customers'|'salesmen'|'design-files'|'design-file-delete'|'design-file'} route
+ * @param {'requests'|'status'|'cancel'|'approval'|'pending'|'orders'|'customers'|'salesmen'|'design-files'|'design-file-delete'|'design-file'|'sales-summary'} route
  * @param {object | Uint8Array} payload
  * @param {{fetch?: typeof globalThis.fetch, now?: () => number, timeoutMs?: number}} [options]
  * @returns {Promise<MoldCallAnswer>}
@@ -82,7 +85,7 @@ export async function callProducts(config, route, payload, {fetch: send = global
   const raw = route === 'design-files';
   if (raw !== (payload instanceof Uint8Array)) throw new Error(raw ? 'design-files takes its raw body' : 'a JSON route takes an object');
   const body = raw ? Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength) : Buffer.from(JSON.stringify(payload), 'utf8');
-  if (body.length > (raw ? MOLD_DESIGN_MAX_BYTES + MOLD_DESIGN_LINE_LIMIT : route === 'customers' ? MOLD_CUSTOMERS_BODY_LIMIT : route === 'salesmen' ? MOLD_SALESMEN_BODY_LIMIT : MOLD_BODY_LIMIT)) return {kind: 'rejected', code: 'payload_too_large', fields: [], http: 0};
+  if (body.length > (raw ? MOLD_DESIGN_MAX_BYTES + MOLD_DESIGN_LINE_LIMIT : route === 'customers' ? MOLD_CUSTOMERS_BODY_LIMIT : route === 'salesmen' ? MOLD_SALESMEN_BODY_LIMIT : route === 'sales-summary' ? MOLD_SALES_BODY_LIMIT : MOLD_BODY_LIMIT)) return {kind: 'rejected', code: 'payload_too_large', fields: [], http: 0};
   const timestamp = String(Math.floor(now() / 1000));
   let response;
   try {

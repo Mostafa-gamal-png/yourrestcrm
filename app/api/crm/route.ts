@@ -15,7 +15,7 @@ import {normalizeMemberEmail,memberEmailError} from '@/lib/member-email';
 import {memberEditToken} from '@/lib/member-edit';
 import {offlineCapture,offlineEvidence} from '@/lib/offline-server';
 import {enforceVisitPlace} from '@/lib/visit-place-server';
-import {nudgeMoldCustomers,wakeMoldRetries} from '@/lib/mold-customers-hook';
+import {nudgeMoldCustomers,nudgeMoldSalesSummary,wakeMoldRetries} from '@/lib/mold-customers-hook';
 import {readLastPurchases,withLastPurchase} from '@/lib/customer-last-purchase-server';
 import {deleteCapture,rootCustomer} from '@/lib/trash-server';
 import {customerCodeKey,erpCodeTaken,ERP_CODE_LOCKED} from '@/lib/customer-identity';
@@ -30,8 +30,9 @@ export const dynamic='force-dynamic';
 export async function GET(){try{
  const c=await context({load:'directory'}),scope=salesScopeMemberIds(c.members,c.me),ids=new Set(c.visible.map(r=>r.id));
  // The products application's customer list follows the CRM's (lib/mold-customers-server.ts), and mold requests waiting to be sent
- // are retried (lib/mold-requests-server.ts): both started by the page everyone loads.
- nudgeMoldCustomers();wakeMoldRetries();
+ // are retried (lib/mold-requests-server.ts), and the molds the ERP invoiced go to its dashboard (lib/mold-sales-summary-server.ts):
+ // all started by the page everyone loads.
+ nudgeMoldCustomers();wakeMoldRetries();nudgeMoldSalesSummary();
  // «عرض بيانات الفريق بالكامل» (lib/permissions.ts) widens what is read: the recent changes' authors and the names of the records' authors.
  const readScope=salesScopeMemberIds(c.members,c.me,{read:true});
  const names=new Set(c.members.filter(m=>readScope.has(m.id)&&c.members.every(other=>other.name!==m.name||readScope.has(other.id))).map(m=>m.name));
