@@ -17,7 +17,7 @@ let checks = 0;
 const eq = (actual, expected, message) => { assert.deepEqual(actual, expected, message); checks++; };
 const ok = (value, message) => { assert.ok(value, message); checks++; };
 
-const db = new DatabaseSync(file);
+const db = new DatabaseSync(file, {enableForeignKeyConstraints: false});
 for (const name of fs.readdirSync(path.join(root, 'drizzle')).filter(n => /^\d+.*\.sql$/.test(n)).sort()) db.exec(fs.readFileSync(path.join(root, 'drizzle', name), 'utf8').replaceAll('--> statement-breakpoint', ''));
 const created = '2026-11-01T08:00:00.000Z';
 let n = 0;
@@ -32,6 +32,11 @@ record('quote', quote({date: '2026-12-05', validUntil: '2026-12-05'}, marker({li
 record('quote', quote({taxRate: 0}, marker({})));
 record('quote', quote({}, null));
 record('quote', quote({taxRate: undefined}, {source: 'other'}));
+record('quote', quote({date: '2026-12-07', validUntil: '2026-12-07'}, marker({report: 'short', importedAt: '2026-12-20T07:00:00.000Z'})));
+const imported = (id, at, result) => db.prepare('INSERT INTO crm_erp_imports(id,actor_id,fingerprint,file_name,result,created_at) VALUES(?,?,?,?,?,?)').run(id, 'SECRET-ACTOR', 'SECRET-FP', 'SECRET-FILE.xlsx', JSON.stringify(result), at);
+imported('erp-quotes-import-SECRET-1', '2026-11-12T12:30:14.615Z', {ok: true, importId: 'SECRET', addedCount: 200, updatedCount: 0, unchangedCount: 0, editedCount: 0, excludedCount: 3, refusedCount: 5});
+imported('erp-quotes-import-SECRET-2', '2026-12-20T07:00:00.000Z', {ok: true, addedCount: 1, updatedCount: 0, unchangedCount: 0, editedCount: 0, excludedCount: 0, refusedCount: 2});
+imported('erp-import-SECRET-3', '2026-12-20T08:00:00.000Z', {ok: true, addedCount: 99});
 db.close();
 const digest = () => createHash('sha256').update(fs.readFileSync(file)).digest('hex'), before = digest();
 
@@ -40,14 +45,16 @@ const {run, rateLabel} = require(path.join(root, 'scripts/diagnose/erp-quotes.cj
 eq([rateLabel(15), rateLabel('15'), rateLabel(0), rateLabel(undefined), rateLabel(''), rateLabel('x'), rateLabel(14.9999)], ['15', '15', '0', 'missing', 'missing', 'missing', '15'], 'tax rates as short labels');
 const report = run();
 eq(report.readOnly, true, 'read-only');
-eq(report.quotes, 6, 'every quote counted, the customer not');
-eq([report.erp.count, report.own.count], [4, 2], 'ERP quotes are those with the import\'s marker only');
-eq(report.erp.taxRates, {0: 1, 15: 3}, 'the ERP quotes by tax rate');
+eq(report.quotes, 7, 'every quote counted, the customer not');
+eq([report.erp.count, report.own.count], [5, 2], 'ERP quotes are those with the import\'s marker only');
+eq(report.erp.taxRates, {0: 1, 15: 4}, 'the ERP quotes by tax rate');
 eq(report.own.taxRates, {15: 1, missing: 1}, 'the CRM\'s own quotes by tax rate');
 eq([report.erp.documentDiscount, report.erp.lineDiscount, report.erp.totalsDiffer, report.erp.validUntilAdjusted, report.erp.validityAfterDate, report.erp.withTerms], [1, 1, 1, 1, 1, 1], 'discounts, differing totals, validity and terms');
-eq(report.erp.byMonth, {'2026-11': 3, '2026-12': 1}, 'per month of the quote\'s date');
-eq([report.erp.fromShortReportMonth, report.erp.firstDate, report.erp.lastDate, report.erp.newestImportAt], [1, '2026-11-03', '2026-12-05', '2026-12-10T10:00:00.000Z'], 'December, the dates and the newest import');
-eq(report.verdict, 'ERP QUOTES: 4 / RATES: 0, 15 / DOCUMENT DISCOUNT: 1 / FROM 2026-12-01: 1', 'the verdict');
+eq(report.erp.byMonth, {'2026-11': 3, '2026-12': 2}, 'per month of the quote\'s date');
+eq([report.erp.fromShortReportMonth, report.erp.firstDate, report.erp.lastDate, report.erp.newestImportAt], [2, '2026-11-03', '2026-12-07', '2026-12-20T07:00:00.000Z'], 'December, the dates and the newest import');
+eq(report.erp.shortReport, 1, 'the quotes the short report wrote');
+eq(report.imports, {count: 2, newest: [{at: '2026-12-20T07:00:00.000Z', added: 1, updated: 0, unchanged: 0, edited: 0, excluded: 0, refused: 2}, {at: '2026-11-12T12:30:14.615Z', added: 200, updated: 0, unchanged: 0, edited: 0, excluded: 3, refused: 5}]}, 'the quote imports recorded (not the sales imports), newest first, counts and times only');
+eq(report.verdict, 'ERP QUOTES: 5 / RATES: 0, 15 / DOCUMENT DISCOUNT: 1 / FROM 2026-12-01: 2 / SHORT REPORT: 1 / QUOTE IMPORTS: 2, LAST 2026-12-20T07:00:00.000Z', 'the verdict');
 const printed = JSON.stringify(report);
 ok(!printed.includes('SECRET') && !printed.includes('777') && !printed.includes('894'), 'no number, customer, item, name, id or amount printed');
 eq(digest(), before, 'the database is unchanged');

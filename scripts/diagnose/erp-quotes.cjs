@@ -5,8 +5,10 @@
 // quotes already in the CRM: how many came from the ERP import, their tax rates (rate -> count), how many carry a document discount or
 // a line discount, how many had their totals differ from the CRM's own sums, how many have terms or a validity after their date, the
 // ERP quotes per month of their date and how many are dated from 2026-12-01 (the short report's month), and the time of the newest
-// import; the CRM's own quotes by tax rate beside them. Counts, rates, months and times only: no quote number, customer, item,
-// amount, name or id is printed. Nothing is written.
+// import; the CRM's own quotes by tax rate beside them. Since 2026-12-20 (the owner imported the short report after the release): how
+// many quotes the short report wrote, and the quote imports recorded (crm_erp_imports): their count and the newest five with their time
+// and their counts (added, updated, unchanged, edited, excluded, refused). Counts, rates, months and times only: no quote number,
+// customer, item, amount, name, file name or id is printed. Nothing is written.
 //   node erp-quotes.cjs                                          on the hosting account
 //   ERP_QUOTES_DIAG_DATABASE=<file> node erp-quotes.cjs           on a copy (tests)
 // No YR_* variable is ever used or set: the settings check refuses any YR_* value beside settings.cjs.
@@ -32,12 +34,13 @@ function run() {
   const db = new DatabaseSync(databaseFile(), {readOnly: true});
   try {
     const rows = db.prepare("SELECT data FROM crm_records WHERE kind = 'quote'").all();
-    const erp = {count: 0, taxRates: {}, documentDiscount: 0, lineDiscount: 0, totalsDiffer: 0, validUntilAdjusted: 0, validityAfterDate: 0, withTerms: 0, byMonth: {}, fromShortReportMonth: 0, firstDate: '', lastDate: '', newestImportAt: ''};
+    const erp = {count: 0, taxRates: {}, documentDiscount: 0, lineDiscount: 0, totalsDiffer: 0, validUntilAdjusted: 0, validityAfterDate: 0, withTerms: 0, byMonth: {}, fromShortReportMonth: 0, firstDate: '', lastDate: '', newestImportAt: '', shortReport: 0};
     const own = {count: 0, taxRates: {}};
     for (const row of rows) {
       const data = parse(row.data), marker = data._erp && typeof data._erp === 'object' ? data._erp : null;
       if (!marker || marker.source !== 'erp') { own.count++; count(own.taxRates, rateLabel(data.taxRate)); continue; }
       erp.count++;
+      if (marker.report === 'short') erp.shortReport++;
       count(erp.taxRates, rateLabel(data.taxRate));
       if (Number(marker.documentDiscount) > 0) erp.documentDiscount++;
       if (Number(marker.lineDiscount) > 0) erp.lineDiscount++;
@@ -55,11 +58,15 @@ function run() {
       const at = Date.parse(marker.updatedAt || marker.importedAt || '');
       if (Number.isFinite(at)) { const iso = new Date(at).toISOString(); if (!erp.newestImportAt || iso > erp.newestImportAt) erp.newestImportAt = iso; }
     }
+    // The quote imports confirmed (a preview writes nothing): their times and counts, newest first.
+    const recorded = db.prepare("SELECT result, created_at FROM crm_erp_imports WHERE id LIKE 'erp-quotes-import-%' ORDER BY created_at DESC").all();
+    const number = value => Number.isFinite(Number(value)) ? Number(value) : 0;
+    const imports = {count: recorded.length, newest: recorded.slice(0, 5).map(row => { const r = parse(row.result); return {at: String(row.created_at || ''), added: number(r.addedCount), updated: number(r.updatedCount), unchanged: number(r.unchangedCount), edited: number(r.editedCount), excluded: number(r.excludedCount), refused: number(r.refusedCount)}; })};
     erp.taxRates = sorted(erp.taxRates); erp.byMonth = sorted(erp.byMonth); own.taxRates = sorted(own.taxRates);
     const rates = Object.keys(erp.taxRates);
     const verdict = !erp.count ? 'NO ERP QUOTES SAVED YET'
-      : `ERP QUOTES: ${erp.count} / RATES: ${rates.join(', ')} / DOCUMENT DISCOUNT: ${erp.documentDiscount} / FROM ${SHORT_REPORT_FROM}: ${erp.fromShortReportMonth}`;
-    return {readOnly: true, quotes: rows.length, erp, own, verdict};
+      : `ERP QUOTES: ${erp.count} / RATES: ${rates.join(', ')} / DOCUMENT DISCOUNT: ${erp.documentDiscount} / FROM ${SHORT_REPORT_FROM}: ${erp.fromShortReportMonth} / SHORT REPORT: ${erp.shortReport} / QUOTE IMPORTS: ${imports.count}${imports.newest[0] ? ', LAST ' + imports.newest[0].at : ''}`;
+    return {readOnly: true, quotes: rows.length, erp, own, imports, verdict};
   } finally { db.close(); }
 }
 
