@@ -1,1 +1,1 @@
-{"mode":"deploy","package":"deploy/packages/Yourrest-CRM-Update-ERP-Quotes-Saved-20261220.zip","sha256":"184a99ddaf234d1abada3f910a92e475b8ec4124e018f43a42f03520155fabb9","stage":"yourrest-crm-update-erp-quotes-saved-20261220","helper":"yourrest-activate-update-erp-quotes-saved.cjs"}
+{"mode":"diagnose","script":"scripts/diagnose/erp-quotes.cjs"}
