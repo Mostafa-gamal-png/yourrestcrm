@@ -49,7 +49,7 @@ public final class ComplaintAlertRulesCheck {
         check(ComplaintAlertRules.PATH.equals("/api/crm/complaint-alerts")&&ComplaintAlertRules.MAX_ALERTS==20,"published constants");
         // ---- the background check
         check(AlertJobRules.PERIOD_MS==15L*60*1000&&AlertJobRules.JOB_ID==44,"every fifteen minutes, its own job id");
-        check(Arrays.asList(AlertJobRules.STORES).equals(Arrays.asList("service-alerts-v1","review-alerts-v1","complaint-alerts-v1")),"the three alert stores");
+        check(Arrays.asList(AlertJobRules.STORES).equals(Arrays.asList("service-alerts-v1","review-alerts-v1","complaint-alerts-v1","phone-notices-v1")),"the four alert stores");
         check(!AlertJobRules.signedIn("","",""),"nobody signed in");check(!AlertJobRules.signedIn(null,"a b",""),"no valid member");check(AlertJobRules.signedIn("","","rep-a"),"one kind remembers the member");
         long sunday10=java.time.ZonedDateTime.of(2026,11,15,10,0,0,0,java.time.ZoneId.of("Asia/Riyadh")).toInstant().toEpochMilli();
         long sunday22=java.time.ZonedDateTime.of(2026,11,15,22,0,0,0,java.time.ZoneId.of("Asia/Riyadh")).toInstant().toEpochMilli();

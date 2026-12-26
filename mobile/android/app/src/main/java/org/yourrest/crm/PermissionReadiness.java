@@ -51,7 +51,7 @@ final class PermissionReadiness {
     }
     private static String firstBlockedChannel(NotificationManager manager){
         // A not-yet-created channel is allowed; never create/change channels while reading readiness.
-        for(String id:new String[]{"route-location","nearby-alerts","service-requests","supervisor-notes","complaints"}){
+        for(String id:new String[]{"route-location","nearby-alerts","service-requests","supervisor-notes","complaints","reminders"}){
             NotificationChannel channel=manager.getNotificationChannel(id);
             if(channel!=null&&channel.getImportance()==NotificationManager.IMPORTANCE_NONE)return id;
         }

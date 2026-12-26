@@ -124,16 +124,18 @@ public final class MainActivity extends Activity implements RouteTracker.Listene
             if(url.startsWith("https://"))new AlertDialog.Builder(this).setMessage("فتح رابط التنزيل في المتصفح؟ قد يطلب تسجيل الدخول.").setPositiveButton("فتح",(dialog,which)->external(Uri.parse(url))).setNegativeButton("إلغاء",null).show();
             else new AlertDialog.Builder(this).setMessage("لتنزيل الملف استخدم صفحة CRM في المتصفح.").setPositiveButton("حسنًا",null).show();
         });
-        String proximityUrl=ProjectProximity.intentUrl(getIntent()),groupUrl=ProjectProximity.groupUrl(getIntent()),alertUrl=ServiceAlerts.intentUrl(getIntent()),noteUrl=ReviewAlerts.intentUrl(getIntent()),complaintUrl=ComplaintAlerts.intentUrl(getIntent());
+        String proximityUrl=ProjectProximity.intentUrl(getIntent()),groupUrl=ProjectProximity.groupUrl(getIntent()),alertUrl=ServiceAlerts.intentUrl(getIntent()),noteUrl=ReviewAlerts.intentUrl(getIntent()),complaintUrl=ComplaintAlerts.intentUrl(getIntent()),noticeUrl=PhoneNotices.intentUrl(getIntent());
         // 1.4.10: a grouped reminder opens the home page, which then shows the list of exactly its projects.
         queuedGroup=ProjectProximity.groupDetail(getIntent());
-        web.loadUrl(proximityUrl!=null?proximityUrl:groupUrl!=null?groupUrl:queuedGroup!=null?RouteRules.ORIGIN+"/":alertUrl!=null?alertUrl:complaintUrl!=null?complaintUrl:noteUrl!=null?noteUrl:RouteRules.ORIGIN+"/");
+        web.loadUrl(proximityUrl!=null?proximityUrl:groupUrl!=null?groupUrl:queuedGroup!=null?RouteRules.ORIGIN+"/":alertUrl!=null?alertUrl:complaintUrl!=null?complaintUrl:noteUrl!=null?noteUrl:noticeUrl!=null?noticeUrl:RouteRules.ORIGIN+"/");
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(ProjectProximity.intentUrl(intent)!=null){queuedProximity=intent;dispatchProximity();}if(ServiceAlerts.intentRequest(intent)!=null){queuedServiceRequest=ServiceAlerts.intentRequest(intent);dispatchServiceRequest();}
         // 1.4.9: a tapped complaint alert while the app runs: hand the id to the page, which opens the complaint.
         if(ComplaintAlerts.intentComplaint(intent)!=null){queuedComplaint=ComplaintAlerts.intentComplaint(intent);dispatchComplaint();}
         // A tapped supervisor note while the app runs: open the home page, where the notes card waits for «قرأت».
         String noteUrl=ReviewAlerts.intentUrl(intent);if(noteUrl!=null&&web!=null)web.loadUrl(noteUrl);
+        // A tapped notice while the app runs: its page (only the part after «#» changes, so nothing is reloaded and drafts stay).
+        String noticeUrl=PhoneNotices.intentUrl(intent);if(noticeUrl!=null&&web!=null&&!noticeUrl.equals(web.getUrl()))web.loadUrl(noticeUrl);
         // 1.4.10: a tapped grouped nearby-projects reminder hands its projects to the page, which lists them (no reload, drafts stay).
         JSONObject group=ProjectProximity.groupDetail(intent);if(group!=null){queuedGroup=group;dispatchProximityGroup();}
         // A grouped reminder posted by 1.4.8/1.4.9 (no project list in it) still opens the project map.
@@ -246,7 +248,7 @@ public final class MainActivity extends Activity implements RouteTracker.Listene
                         case "status":reply.complete(tracker.state(),null);break;
                         case "flush":tracker.flush(reply);break;
                         case "stop":tracker.stop(reply);break;
-                        case "logout":clearUploads();ServiceAlerts.get(MainActivity.this).logout();ReviewAlerts.get(MainActivity.this).logout();ComplaintAlerts.get(MainActivity.this).logout();AlertCheckJob.cancel(MainActivity.this);tracker.logout(reply);break;
+                        case "logout":clearUploads();ServiceAlerts.get(MainActivity.this).logout();ReviewAlerts.get(MainActivity.this).logout();ComplaintAlerts.get(MainActivity.this).logout();PhoneNotices.get(MainActivity.this).logout();AlertCheckJob.cancel(MainActivity.this);tracker.logout(reply);break;
                         case "directions":
                             try{
                                 if(!(input.opt("latitude") instanceof Number)||!(input.opt("longitude") instanceof Number))throw new IllegalArgumentException("موقع العميل غير صالح");
@@ -389,12 +391,14 @@ public final class MainActivity extends Activity implements RouteTracker.Listene
     @Override protected void onSaveInstanceState(Bundle out){out.putInt("chooserSequence",chooser.sequence());super.onSaveInstanceState(out);}
     @Override public void changed(JSONObject state){PermissionReadiness.decorate(this,state);if(web!=null&&!pageNonce.isEmpty()&&RouteRules.trusted(web.getUrl()))web.evaluateJavascript("window.dispatchEvent(new CustomEvent('gsco:native-state',{detail:"+state.toString()+"}))",null);}
     @Override public void updateChanged(JSONObject state){if(web!=null&&!pageNonce.isEmpty()&&RouteRules.trusted(web.getUrl()))web.evaluateJavascript("window.dispatchEvent(new CustomEvent('gsco:update-state',{detail:"+state.toString()+"}))",null);}
-    @Override protected void onResume(){super.onResume();resumed=true;NativeUpdater.get(this).resume();ServiceAlerts.get(this).pollNow();ReviewAlerts.get(this).pollNow();ComplaintAlerts.get(this).pollNow();AlertCheckJob.schedule(this);microphone.resume(currentPage(),microphoneAllowed());RouteTracker.get(this).addListener(this);RouteTracker.get(this).flush(null);ContinuousRouteTracker.get(this).resumeFromForeground();if(awaitingBackgroundSettings){awaitingBackgroundSettings=false;if(ContinuousRouteTracker.backgroundGranted(this)&&RouteTracker.get(this).permission())completePreparation();else prepared("لم يتم منح الموقع الدقيق طوال الوقت؛ فعّله من إعدادات التطبيق");}
+    @Override protected void onResume(){super.onResume();resumed=true;NativeUpdater.get(this).resume();ServiceAlerts.get(this).pollNow();ReviewAlerts.get(this).pollNow();ComplaintAlerts.get(this).pollNow();PhoneNotices.get(this).pollNow();AlertCheckJob.schedule(this);microphone.resume(currentPage(),microphoneAllowed());RouteTracker.get(this).addListener(this);RouteTracker.get(this).flush(null);ContinuousRouteTracker.get(this).resumeFromForeground();if(awaitingBackgroundSettings){awaitingBackgroundSettings=false;if(ContinuousRouteTracker.backgroundGranted(this)&&RouteTracker.get(this).permission())completePreparation();else prepared("لم يتم منح الموقع الدقيق طوال الوقت؛ فعّله من إعدادات التطبيق");}
         else if(awaitingBatterySettings){awaitingBatterySettings=false;if(PermissionReadiness.batteryOptimizationIgnored(this))completePreparation();else prepared(PermissionReadiness.BATTERY_REFUSED);}
         // 1.4.10: back from Android settings (battery, launch manager), the page sees the current permissions without a tap.
         else changed(RouteTracker.get(this).state());}
     @Override protected void onPause(){resumed=false;NativeUpdater.get(this).pause();microphone.pause();RouteTracker.get(this).removeListener(this);CookieManager.getInstance().flush();super.onPause();}
-    @Override protected void onStop(){microphone.stop();super.onStop();}
+    /** A member who signed in and left the app without coming back to it: no feed knows him yet, so the background check would stay off. His own
+     * notices are asked for once as he leaves, and the check starts when they answered for him. */
+    @Override protected void onStop(){microphone.stop();super.onStop();if(!AlertCheckJob.signedIn(this))PhoneNotices.get(this).pollThen(()->{if(AlertCheckJob.signedIn(this))AlertCheckJob.schedule(this);});}
     @Override public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else super.onBackPressed();}
     @Override protected void onDestroy(){NativeUpdater.get(this).detach(this);microphone.destroy();RouteTracker.get(this).removeListener(this);clearUploads();chooser.destroy();if(web!=null){pageNonce="";web.removeJavascriptInterface("GSCONativeChannel");web.destroy();web=null;}super.onDestroy();}
 }

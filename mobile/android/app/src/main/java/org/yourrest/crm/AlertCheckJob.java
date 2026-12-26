@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** 1.4.9 (owner 2026-11-15): the background alert check. A periodic, persisted JobScheduler job (the platform's own scheduler; the app
  * carries no WorkManager) with a network constraint, so Android batches it under Doze and app-standby limits. It never opens GPS or
- * starts a service: it asks the three alert feeds once each (inside the work window, each at most every ten minutes) and ends. It
+ * starts a service: it asks the four alert feeds once each (inside the work window, each at most every ten minutes) and ends. It
  * cancels itself when no member is signed in; signing out from the app cancels it; opening the app schedules it again. */
 public final class AlertCheckJob extends JobService {
     private JobParameters active;
@@ -43,11 +43,12 @@ public final class AlertCheckJob extends JobService {
         long now=System.currentTimeMillis();
         if(!AlertJobRules.shouldPoll(now))return false;
         active=parameters;
-        AtomicInteger left=new AtomicInteger(3);
+        AtomicInteger left=new AtomicInteger(4);
         Runnable done=()->{if(left.decrementAndGet()==0&&active==parameters){active=null;jobFinished(parameters,false);}};
         ServiceAlerts.get(this).pollInBackground(now,done);
         ReviewAlerts.get(this).pollInBackground(now,done);
         ComplaintAlerts.get(this).pollInBackground(now,done);
+        PhoneNotices.get(this).pollInBackground(now,done);
         return true;
     }
 
