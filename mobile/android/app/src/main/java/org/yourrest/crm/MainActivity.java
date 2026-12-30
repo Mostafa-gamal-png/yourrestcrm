@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.provider.MediaStore;
+import android.view.HapticFeedbackConstants;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
@@ -243,6 +244,7 @@ public final class MainActivity extends Activity implements RouteTracker.Listene
                         case "deferUpdate":NativeUpdater.get(MainActivity.this).defer();reply.complete(NativeUpdater.get(MainActivity.this).state(),null);break;
                         case "prepare":prepare(reply,input.optBoolean("continuous",false));break;
                         case "openPermissionSettings":openPermissionSettings(input.optString("target"),reply);break;
+                        case "haptic":touch(input.optString("kind"));reply.complete(new JSONObject(),null);break;
                         case "enroll":tracker.enroll(input.optString("memberId"),reply);break;
                         case "start":tracker.start(input.optString("memberId"),input.isNull("stopId")?null:input.optString("stopId"),reply);break;
                         case "status":reply.complete(tracker.state(),null);break;
@@ -266,6 +268,12 @@ public final class MainActivity extends Activity implements RouteTracker.Listene
         if(web==null||!nonce.equals(pageNonce)||!RouteRules.trusted(web.getUrl()))return;
         PermissionReadiness.decorate(this,state);
         web.evaluateJavascript("window.__gscoNativeComplete&&window.__gscoNativeComplete("+JSONObject.quote(nonce)+","+JSONObject.quote(id)+","+state.toString()+","+(error==null?"null":JSONObject.quote(error))+")",null);
+    }
+    /** The light touch after an important action of the page went through or was refused (lib/crm/haptics.ts). The view asks the phone for its own answer, so the
+     * phone's touch vibration setting decides, no permission is needed and nothing else is started. */
+    private void touch(String kind){
+        boolean refused="refused".equals(kind);if(!refused&&!"done".equals(kind))return;
+        web.performHapticFeedback(Build.VERSION.SDK_INT>=30?(refused?HapticFeedbackConstants.REJECT:HapticFeedbackConstants.CONFIRM):(refused?HapticFeedbackConstants.LONG_PRESS:HapticFeedbackConstants.VIRTUAL_KEY));
     }
     /** Explicit page button only; status and resume never open Android UI. */
     private void openPermissionSettings(String target,RouteTracker.Reply reply){
