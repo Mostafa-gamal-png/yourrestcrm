@@ -1,0 +1,21 @@
+{
+  "package": "org.yourrest.crm",
+  "versionCode": 20,
+  "versionName": "1.1.2",
+  "minSdk": 26,
+  "targetSdk": 35,
+  "apkSha256": "c83b365703ca3428cfc36ccc2f47715a6815a51afbf9d8bc6647a362ad0d4203",
+  "apkBytes": 403048,
+  "sourceSha256": "73b3b756a8fde1232580bb8d83975a1e057e76d0e3f5dcce1c3741afde552a36",
+  "buildConfigSha256": "2d8f6c1a70b8be83f1bf6de046502c6a264ad7ed37d4f7f054655891b47bf04b",
+  "build": "Standalone OSS AAPT2, javac, D8, apksig; no proprietary SDK",
+  "deviceTested": false,
+  "toolSha256": {
+    "android-all-15-robolectric-12650502.jar": "6c0670454f6fcee9f1b17aa393e81d71bf26e7e6ae7c5777ed3924b062191d5b",
+    "aapt2-linux.jar": "ffb7b7d419c7341dd013f2f87bfb0148f8bff0a2a47c222f54935b3b8f233605",
+    "r8-8.9.35.jar": "204b2fc2b0f4e888dc0ef748b58090def1bf4185068d36abbb94841dbc7107a8",
+    "apksig-8.9.2.jar": "c070ed1394629d74641aa0906f60b2ffa1ee77e6366a1f93437f59717b1aeb89"
+  },
+  "certificateSha256": "1d49b33c2c3039c1c7f3849d91a7890e81616211df9a4958dc470584acc1ff50",
+  "signerCheckedWith": "apksigner verify --print-certs"
+}
